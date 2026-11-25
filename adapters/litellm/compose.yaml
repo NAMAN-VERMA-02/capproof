@@ -23,7 +23,7 @@ services:
     mem_limit: 2g
     pids_limit: 1024
     # v1.106.6, built 2026-10-28, after the 2026-10-21 compromise.
-    image: ghcr.io/berriai/litellm-database@sha256:7ef0e78fe00ad5ea7ea45666cc1d1f02cb7076aee69091543bf397de52db33ce
+    image: ghcr.io/berriai/litellm-database@sha256:80c91fd00cc039e8880474f539544b919f14cd258a22f22ce4218b864c4ff14a
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -43,7 +43,7 @@ services:
     pids_limit: 512
     environment:
       CAPPROOF_ORACLE_TOKEN: capproof-local-test-token
-      GATEWAY: litellm-1.106.6
+      GATEWAY: litellm-1.108.0
     volumes:
       - ../:/adapters:ro
       - ./:/adapter:ro
