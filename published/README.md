@@ -1,8 +1,8 @@
 # capd's measured results
 
 These are capd's own results, measured on 2026-11-05 at the commit tagged v0.1.0.
-Results for other gateways stay unpublished until their maintainers have had a chance
-to respond.
+LiteLLM's results are in [litellm-1.108.0.md](litellm-1.108.0.md). Other gateways stay
+unpublished until their maintainers have had a chance to respond.
 
 **Machine:** Windows 11 laptop, 12th Gen Intel Core i3-1215U, with the mock provider on
 the same machine and no network between them. Expect different numbers elsewhere.
