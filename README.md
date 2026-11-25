@@ -113,6 +113,16 @@ docker compose --profile run down -v
 
 Reports land in `results/`.
 
+### Results so far
+
+| Gateway | Tested | Found | Not covered |
+|---|---|---|---|
+| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: up to +10% on key budgets, +200% on session budgets under a burst, missing or malformed usage never charged | Real provider billing, Redis or multiple instances, latest release (1.111.0) |
+
+Details, versions and commands: [published/litellm-1.108.0.md](published/litellm-1.108.0.md).
+These use a mock provider with a tiny cap, so read them as "does the mechanism hold",
+not as dollar losses. The capd numbers above are separate and are our own gateway.
+
 ## Test a real provider
 
 `capproof lab` measures what a real provider bills after a dropped stream, and how far
