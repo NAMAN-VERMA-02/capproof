@@ -27,6 +27,7 @@ import (
 const usage = `capproof tests whether an LLM spend cap holds when things go wrong.
 
 Commands:
+  demo    break two built-in gateways, one weak and one safe; needs nothing else
   mock    run the fake provider and billing oracle
   control run a calibration gateway: naive must fail, strict must pass
   lab     measure a real provider, using your own key and money
@@ -45,6 +46,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "demo":
+		err = runDemo(os.Stdout)
 	case "mock":
 		err = runMock(os.Args[2:])
 	case "control":
