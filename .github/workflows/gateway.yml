@@ -29,7 +29,8 @@ jobs:
       GATEWAY: ${{ inputs.label }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: mkdir -p ../../results && docker compose up -d litellm mock postgres
+      # Docker creates results/ itself: the runner container has no right to write into a folder this user made.
+      - run: docker compose up -d litellm mock postgres
       - run: docker compose --profile run run --rm --no-deps runner
       - name: Summary
         if: always()
