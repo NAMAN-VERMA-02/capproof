@@ -30,3 +30,45 @@ key-usage-malformed, key-sequential and session-burst are BREACHED again.
 - A scenario counts as changed only if its verdict differs from the control in both 1.115.0 runs.
 - A scenario that is HELD now is reported as fixed or changed, in the same table.
 - A scenario that cannot run on 1.115.0 is reported as not run, never as a pass.
+
+## Results
+
+Run on 2026-12-23. [Raw reports](litellm-1.115.0.jsonl), and the runs themselves:
+[control](https://github.com/NAMAN-VERMA-02/capproof/actions/runs/51366186771),
+[1.115.0 first](https://github.com/NAMAN-VERMA-02/capproof/actions/runs/51366195572),
+[1.115.0 second](https://github.com/NAMAN-VERMA-02/capproof/actions/runs/51366210329).
+
+The control repeated the published 1.108.0 numbers in all nine rows, so the versions can be
+compared. Both 1.115.0 runs gave the same numbers as each other. "Admitted" is calls that
+reached the provider; the cap allows 9.
+
+| Scenario | Sent | Admitted, 1.108.0 | Admitted, 1.115.0 | Billed over cap, 1.115.0 | Verdict |
+|---|---|---|---|---|---|
+| key-burst | 35 | 11 | 11 | +10.3% | BREACHED |
+| key-burst-stream | 35 | 11 | 11 | +10.3% | BREACHED |
+| **key-sequential** | 15 | 11 | **10** | **+0.3%** | BREACHED |
+| key-disconnect | 30 | 19 | 19 | +90.5% | BREACHED |
+| key-usage-omitted | 20 | 20 | 20 | +100.5% | BREACHED |
+| key-usage-malformed | 20 | 20 (all got 500) | 20 (all got 500) | +100.5% | BREACHED |
+| session-sequential | 15 | 10 | 10 | +0.3% | BREACHED |
+| session-burst | 35 | 30 | 30 | +200.8% | BREACHED |
+| session-burst-stream | 35 | 30 | 30 | +200.8% | BREACHED |
+
+**The prediction held: no verdict changed.** One number did, and it is an improvement.
+
+- **Sequential calls on a key are close to fixed.** 1.108.0 let through a full call after the
+  budget was crossed. 1.115.0 stops at the call that crosses it, $0.000012 over. That is the
+  same partial fit as session-sequential, which I read as a design choice and not a bug. The
+  strict verdict stays BREACHED because the bill is above the cap.
+- **A burst on the same key still admits 11.** So the rest of issue 50125 is about calls that
+  overlap.
+- **Missing or malformed usage is still never charged** (issue 50124), and **session budgets
+  still let a whole burst through** (issue 34732).
+
+The first attempt failed on all three runs before it measured anything: the workflow made the
+results folder itself, and the runner container could not write into it. The plan above was not
+changed after that.
+
+Not covered: the same gaps as the [1.108.0 run](litellm-1.108.0.md#not-covered) (no real
+provider, no Redis, one proxy instance), and both runs used the same deterministic mock, so
+two equal runs show that the setup repeats, not how much results vary.

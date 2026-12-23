@@ -146,6 +146,8 @@ takes an image, runs the same scenarios and puts the table in the job summary.
 | LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: up to +10% on key budgets, +200% on session budgets under a burst, missing or malformed usage never charged | Real provider billing, Redis or multiple instances, strict (fail-closed) enforcement, releases after 1.108.0 |
 
 Details, versions and commands: [published/litellm-1.108.0.md](published/litellm-1.108.0.md).
+Run again on 1.115.0 on 23 December 2026: still all 9 BREACHED, but one call at a time now
+stops at +0.3% instead of +10% ([results](published/litellm-1.115.0.md)).
 These use a mock provider with a tiny cap, so read them as "does the mechanism hold",
 not as dollar losses. LiteLLM's docs say a budget is
 [not a hard ceiling](https://docs.litellm.ai/docs/proxy/budget_reservation) by default. The capd numbers above are separate and are our own gateway.
