@@ -1,5 +1,6 @@
 # capproof
 
+<p align="center"><img src="docs/hero.svg" width="760" alt="capproof: the cap was $0.0045, the naive gateway billed $0.013536 (300.8%, BREACHED); the strict gateway stopped at 90.2% (HELD)"></p>
 Does your LLM spend cap hold when things go wrong?
 
 capproof sends traffic through a gateway while breaking things on purpose, then
