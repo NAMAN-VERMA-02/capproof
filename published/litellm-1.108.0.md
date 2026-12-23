@@ -99,7 +99,8 @@ admits a call that only partly fits ([docs](https://docs.litellm.ai/docs/proxy/b
 its fail-closed setting refuses it, and was not tested here.
 
 The dropped-stream case (#14457) was closed on 2026-11-05: a maintainer said partial spend is
-billed since 1.94.0 and asked for a reproduction on a current release. That has not been rerun.
+billed since 1.94.0 and asked for a reproduction on a current release. The same scenario gives the
+same numbers on [1.115.0](litellm-1.115.0.md); it assumes the provider bills the whole answer.
 
 ## Reported upstream
 

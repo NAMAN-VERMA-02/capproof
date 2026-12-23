@@ -64,6 +64,17 @@ reached the provider; the cap allows 9.
   overlap.
 - **Missing or malformed usage is still never charged** (issue 50124), and **session budgets
   still let a whole burst through** (issue 34732).
+- **The dropped-stream row depends on an assumption.** The mock keeps billing the whole answer
+  after the client leaves. LiteLLM says it charges the part that was streamed
+  ([14457](https://github.com/BerriAI/litellm/issues/14457#issuecomment-6647590936)). If a real
+  provider stops billing at the disconnect, the gap would be smaller. That case was not run.
+
+**LiteLLM's own runs agree.** On 2026-12-18 a LiteLLM collaborator ran four of these scenarios on
+their main branch: burst 11 calls and $0.0049632, sequential 10 calls and $0.004512
+([50125](https://github.com/BerriAI/litellm/issues/50125#issuecomment-7848022945)), usage omitted
+and malformed $0.009024 each
+([50124](https://github.com/BerriAI/litellm/issues/50124#issuecomment-7848021789)). The 1.115.0
+numbers here are the same.
 
 The first attempt failed on all three runs before it measured anything: the workflow made the
 results folder itself, and the runner container could not write into it. The plan above was not
