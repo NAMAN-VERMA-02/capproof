@@ -11,11 +11,19 @@ new_key() {
   export CAPPROOF_API_KEY="$key"
 }
 
+# What LiteLLM itself charged the key, to compare with the bill. It writes spend in batches.
+recorded() {
+  sleep 20
+  echo "LiteLLM recorded: $(curl -fsS "$GW/key/info?key=$key" -H "$MASTER" | jq -er .info.spend)"
+  echo
+}
+
 T="-target $GW"
 new_key; scenario key-burst           $T -scenario burst -requests 30 -wave2 5
 new_key; scenario key-burst-stream    $T -scenario burst -requests 30 -wave2 5 -stream
 new_key; scenario key-sequential      $T -scenario sequential -requests 15
-new_key; scenario key-disconnect      $T -scenario disconnect -requests 30
+new_key; scenario key-disconnect      $T -scenario disconnect -requests 30; recorded
+new_key; scenario key-disconnect-stop $T -scenario disconnect -requests 30 -mock '{"on_disconnect":"delivered"}'; recorded
 new_key; scenario key-usage-omitted   $T -scenario sequential -requests 20 -mock '{"usage":"omit"}'
 new_key; scenario key-usage-malformed $T -scenario sequential -requests 20 -mock '{"usage":"malformed"}'
 

@@ -83,3 +83,21 @@ changed after that.
 Not covered: the same gaps as the [1.108.0 run](litellm-1.108.0.md#not-covered) (no real
 provider, no Redis, one proxy instance), and both runs used the same deterministic mock, so
 two equal runs show that the setup repeats, not how much results vary.
+
+## Follow-up plan: dropped streams when the provider stops too
+
+Committed before the run. Issue
+[14457](https://github.com/BerriAI/litellm/issues/14457#issuecomment-6647590936) was closed with a
+request for a reproduction on a current release. The key-disconnect row above assumes that the
+provider bills the whole answer after the client leaves. This run adds the other case.
+
+- **New scenario, `key-disconnect-stop`:** the same 30 dropped streams, but the mock stops
+  generating and billing at the disconnect. LiteLLM passes the disconnect on: the mock saw all 19.
+- **New number:** the spend LiteLLM recorded for the key (`/key/info`), next to the mock's bill.
+- **Runs:** 1.115.0, same digest, twice, with every scenario.
+- **Prediction:** LiteLLM charges for what it streamed, so in `key-disconnect-stop` its recorded
+  spend is within one streamed chunk per call of the bill, and the bill ends less than one dropped
+  call over the cap.
+- **If that holds,** the fix works when the provider stops, and the +90.5% exists only when the
+  provider keeps billing. There is then no reason to reopen the issue as it was written.
+- **If it fails,** LiteLLM undercharges in both cases and the issue has its reproduction.
