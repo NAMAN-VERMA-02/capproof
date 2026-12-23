@@ -20,7 +20,7 @@ the gateway says about itself.
 You need Go. No API key and no real provider are involved.
 
 ```console
-$ go run github.com/NAMAN-VERMA-02/capproof/cmd/capproof@main demo
+$ go run github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest demo
 Cap $0.0045. A fake provider keeps its own bill.
 
 gateway  what goes wrong                calls      billed    of cap   verdict
