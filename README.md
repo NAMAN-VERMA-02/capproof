@@ -167,9 +167,13 @@ and sends nothing without `-confirm`. See [docs/provider-lab.md](docs/provider-l
 - **It tests enforcement only.** It doesn't measure latency, routing or anything else
   a gateway does, and an overshoot may be a deliberate design choice.
 
+## Contributing
+
+New here? Start with a [good first issue](https://github.com/NAMAN-VERMA-02/capproof/labels/good%20first%20issue). [CONTRIBUTING.md](CONTRIBUTING.md) has the setup.
+
 ## Status
 
-v0.1. Early, and not yet tested against real providers. Results for another gateway are
+v0.2. Early, and not yet tested against real providers. Results for another gateway are
 published only after its maintainers have had a chance to respond. See [THREAT_MODEL.md](THREAT_MODEL.md) for the threat model, [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [TESTING.md](TESTING.md) for what each test proves.
 
 The burst approach builds on
