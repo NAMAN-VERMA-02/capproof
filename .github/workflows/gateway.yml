@@ -1,0 +1,52 @@
+name: gateway
+
+# Runs an adapter's scenarios against a published gateway image, on GitHub's machine
+# instead of the author's. Anyone can fork the repository and run it from the Actions
+# tab. The gateway has fake keys and no internet route; see adapters/*/compose.yaml.
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: LiteLLM image, best as a digest. Empty runs the version pinned in the adapter.
+        required: false
+      label:
+        description: Name for the results, e.g. litellm-1.115.0
+        required: false
+        default: litellm-pinned
+
+permissions:
+  contents: read
+
+jobs:
+  litellm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: adapters/litellm
+    env:
+      LITELLM_IMAGE: ${{ inputs.image }}
+      GATEWAY: ${{ inputs.label }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: mkdir -p ../../results && docker compose up -d litellm mock postgres
+      - run: docker compose --profile run run --rm --no-deps runner
+      - name: Summary
+        if: always()
+        run: |
+          file=$(ls ../../results/*.jsonl)
+          {
+            echo "### $GATEWAY"
+            echo
+            echo "Image: \`$(docker compose images litellm --format json | jq -r '.[0] | .Repository + " " + .ID')\`"
+            echo
+            echo "| Scenario | Sent | Reached the provider | Cap allows | Billed | Of cap | Verdict |"
+            echo "|---|---|---|---|---|---|---|"
+            jq -r '"| \(.name) | \(.sent) | \(.provider.requests) | \(.calls_cap_allows) | $\(.billed_usd) | \(.usable_budget_pct * 10 | round / 10)% | \(.verdict) |"' "$file"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$file" # the raw reports, one JSON object per line
+      - name: Gateway log
+        if: failure()
+        run: docker compose logs --tail 80 litellm
+      - if: always()
+        run: docker compose --profile run down -v
