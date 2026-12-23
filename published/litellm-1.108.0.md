@@ -83,9 +83,27 @@ v1.106.6 gave the same figures in every row.
 - **Scale.** The cap is about 10 calls, so one extra call is +10%. With a $50 budget the
   same bug is a few calls, not 10%. One run per scenario per version; no variance data.
 
+## Confirmed by LiteLLM
+
+In December 2026 a LiteLLM collaborator checked these on LiteLLM's main branch. For the first
+two they ran capproof's scenarios against its mock provider:
+
+| Issue | Their result on main | Here, on 1.108.0 |
+|---|---|---|
+| [#50124](https://github.com/BerriAI/litellm/issues/50124#issuecomment-7848021789), 2026-12-18 (`d857104`) | usage omitted: 20 calls returned 200, $0.009024 billed, key spend 0. Malformed: 20 billed, 20 got a 500, key spend 0 | same |
+| [#50125](https://github.com/BerriAI/litellm/issues/50125#issuecomment-7848022945), 2026-12-18 (`d857104`) | burst: 11 calls. One at a time: **10** calls, in four runs of four | burst: 11. One at a time: **11** |
+| [#34732](https://github.com/BerriAI/litellm/issues/34732#issuecomment-7824202386), 2026-12-17 (`1e0e781`) | session cap of $1.00 ended at $1.50, using the script from the issue, not capproof | 30 calls on a session cap that fits 9 |
+
+So the one-at-a-time overshoot is smaller on main than in the table above. By default LiteLLM
+admits a call that only partly fits ([docs](https://docs.litellm.ai/docs/proxy/budget_reservation));
+its fail-closed setting refuses it, and was not tested here.
+
+The dropped-stream case (#14457) was closed on 2026-11-05: a maintainer said partial spend is
+billed since 1.94.0 and asked for a reproduction on a current release. That has not been rerun.
+
 ## Reported upstream
 
-These were posted on 2026-11-05 and are still open as of 2026-11-26:
+These were posted on 2026-11-05 and were still open on 2026-12-23:
 [#34732](https://github.com/BerriAI/litellm/issues/34732) (session budgets under
 concurrency), [#50124](https://github.com/BerriAI/litellm/issues/50124) (missing or
 malformed usage) and [#50125](https://github.com/BerriAI/litellm/issues/50125) (key

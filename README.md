@@ -1,7 +1,15 @@
 # capproof
 
 <p align="center"><img src="docs/hero.svg" width="760" alt="capproof: the cap was $0.0045, the naive gateway billed $0.013536 (300.8%, BREACHED); the strict gateway stopped at 90.2% (HELD)"></p>
+
 Does your LLM spend cap hold when things go wrong?
+
+> **Used by LiteLLM to confirm its own bugs.** On 18 December 2026 a LiteLLM collaborator ran capproof's
+> scenarios against LiteLLM's main branch and confirmed two budget bugs it had found:
+> [#50124](https://github.com/BerriAI/litellm/issues/50124#issuecomment-7848021789) (calls with
+> missing usage are never charged) and
+> [#50125](https://github.com/BerriAI/litellm/issues/50125#issuecomment-7848022945) (a key budget
+> admits calls past the cap). Both issues are open.
 
 capproof sends traffic through a gateway while breaking things on purpose, then
 checks the result against a fake provider that keeps its own bill. It trusts nothing
@@ -10,6 +18,21 @@ the gateway says about itself.
 ## Try it in one minute
 
 You need Go. No API key and no real provider are involved.
+
+```console
+$ go run github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest demo
+Cap $0.0045. A fake provider keeps its own bill.
+
+gateway  what goes wrong                calls      billed    of cap   verdict
+naive    30 calls at once                  30   $0.013536    300.8%   BREACHED
+naive    client drops every stream         20   $0.009024    200.5%   BREACHED
+naive    provider leaves out usage         20   $0.009024    200.5%   BREACHED
+strict   30 calls at once                   9  $0.0040608     90.2%   HELD
+strict   client drops every stream          9  $0.0040608     90.2%   HELD
+strict   provider leaves out usage          9  $0.0040608     90.2%   HELD
+```
+
+The same thing by hand, with each part as its own process:
 
 ```bash
 go build -o capproof ./cmd/capproof
@@ -112,17 +135,20 @@ docker compose --profile run run --rm --no-deps runner
 docker compose --profile run down -v
 ```
 
-Reports land in `results/`.
+Reports land in `results/`. To test another LiteLLM version, set `LITELLM_IMAGE` and `GATEWAY`.
+Without Docker, fork this repository and run the **gateway** workflow from the Actions tab: it
+takes an image, runs the same scenarios and puts the table in the job summary.
 
 ### Results so far
 
 | Gateway | Tested | Found | Not covered |
 |---|---|---|---|
-| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: up to +10% on key budgets, +200% on session budgets under a burst, missing or malformed usage never charged | Real provider billing, Redis or multiple instances, latest release (1.111.0) |
+| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: up to +10% on key budgets, +200% on session budgets under a burst, missing or malformed usage never charged | Real provider billing, Redis or multiple instances, strict (fail-closed) enforcement, releases after 1.108.0 |
 
 Details, versions and commands: [published/litellm-1.108.0.md](published/litellm-1.108.0.md).
 These use a mock provider with a tiny cap, so read them as "does the mechanism hold",
-not as dollar losses. The capd numbers above are separate and are our own gateway.
+not as dollar losses. LiteLLM's docs say a budget is
+[not a hard ceiling](https://docs.litellm.ai/docs/proxy/budget_reservation) by default. The capd numbers above are separate and are our own gateway.
 
 ## Test a real provider
 
@@ -141,8 +167,8 @@ and sends nothing without `-confirm`. See [docs/provider-lab.md](docs/provider-l
 
 ## Status
 
-v0.1. Early, and not yet tested against real providers. Results for other gateways stay
-unpublished until the maintainers involved have had a chance to respond. See [THREAT_MODEL.md](THREAT_MODEL.md) for the threat model, [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [TESTING.md](TESTING.md) for what each test proves.
+v0.1. Early, and not yet tested against real providers. Results for another gateway are
+published only after its maintainers have had a chance to respond. See [THREAT_MODEL.md](THREAT_MODEL.md) for the threat model, [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [TESTING.md](TESTING.md) for what each test proves.
 
 The burst approach builds on
 [per-run-budget-benchmark](https://github.com/domondi1/per-run-budget-benchmark)
