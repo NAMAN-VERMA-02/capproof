@@ -143,7 +143,7 @@ takes an image, runs the same scenarios and puts the table in the job summary.
 
 | Gateway | Tested | Found | Not covered |
 |---|---|---|---|
-| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: up to +10% on key budgets, +200% on session budgets under a burst, missing or malformed usage never charged | Real provider billing, Redis or multiple instances, strict (fail-closed) enforcement, releases after 1.108.0 |
+| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: normal key calls reached +10.3%, dropped streams +90.5%, and missing or malformed usage +100.5%; session budgets reached +200% under a burst | Real provider billing, Redis or multiple instances, strict (fail-closed) enforcement, releases after 1.108.0 |
 
 Details, versions and commands: [published/litellm-1.108.0.md](published/litellm-1.108.0.md).
 Run again on 1.115.0 on 23 December 2026: still all 9 BREACHED, but one call at a time now
