@@ -340,7 +340,8 @@ func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID
 
 	inputBound := (int64(len(body)) + s.bytesPerToken - 1) / s.bytesPerToken
 	hold := money.Add(money.Mul(max(rates.Input, rates.CacheWrite), inputBound), money.Mul(rates.Output, call.MaxOutput))
-	if !s.withinVelocity(k, hold) {
+	minute, ok := s.withinVelocity(k, hold)
+	if !ok {
 		s.fail(w, path, http.StatusTooManyRequests, "velocity_limit", "spend per minute is over this key's limit")
 		return
 	}
@@ -355,6 +356,9 @@ func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID
 		s.noteRepeat(k.name, runID, body)
 	}
 	id, decision, err := s.ledger.Reserve(r.Context(), scopes, hold)
+	if err != nil || decision != Admitted {
+		s.refundVelocity(k, minute, hold) // nothing is sent, so nothing was spent
+	}
 	if err != nil {
 		slog.Error("reservation failed, refusing the call", "key", k.name, "err", err)
 		s.fail(w, path, http.StatusServiceUnavailable, "ledger_unavailable", "the budget ledger is unavailable, so the call was not sent")
@@ -544,9 +548,10 @@ func (s *Server) forwardFree(w http.ResponseWriter, r *http.Request, path string
 
 // withinVelocity is the fast brake on a runaway. It is counted in memory, since the
 // durable budget is the real limit and this only needs to act within the minute.
-func (s *Server) withinVelocity(k key, hold money.Pico) bool {
+// It also returns the minute the hold was counted in, for refundVelocity.
+func (s *Server) withinVelocity(k key, hold money.Pico) (int64, bool) {
 	if k.perMinute <= 0 {
-		return true
+		return 0, true
 	}
 	minute := time.Now().Unix() / 60
 	s.mu.Lock()
@@ -557,10 +562,19 @@ func (s *Server) withinVelocity(k key, hold money.Pico) bool {
 		s.windows[k.name] = window
 	}
 	if money.Add(window.spent, hold) > k.perMinute {
-		return false
+		return minute, false
 	}
 	window.spent = money.Add(window.spent, hold)
-	return true
+	return minute, true
+}
+
+// refundVelocity takes back a hold that reserved nothing, unless its minute is over.
+func (s *Server) refundVelocity(k key, minute int64, hold money.Pico) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if window := s.windows[k.name]; window != nil && window.minute == minute {
+		window.spent = money.Add(window.spent, -hold)
+	}
 }
 
 // noteRepeat logs a run sending the same latest message again and again, which is

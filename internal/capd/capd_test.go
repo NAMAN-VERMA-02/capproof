@@ -207,6 +207,65 @@ func TestVelocityLimit(t *testing.T) {
 	}
 }
 
+// The limit fits one max_tokens 1000 call, but not that and a small call.
+var refusedVelocityKey = KeyConfig{BudgetUSD: "1", RunBudgetUSD: "0.0001", USDPerMinute: "0.00062"}
+
+const largeCall = `{"model":"gpt-4o-mini","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`
+
+func TestRefusedCallsDoNotUseUpVelocity(t *testing.T) {
+	r := newRig(t, refusedVelocityKey)
+	if status, body := do(t, chatRequest(r.target+"/r/job/v1/chat/completions", largeCall)); status != 402 {
+		t.Fatalf("large call: status %d: %s", status, body)
+	}
+	if status, body := do(t, chatRequest(r.target+"/v1/chat/completions", goodCall)); status != 200 {
+		t.Fatalf("small call after a refusal: status %d: %s", status, body)
+	}
+}
+
+func TestConcurrentRefusedCallsDoNotUseUpVelocity(t *testing.T) {
+	r := newRig(t, refusedVelocityKey)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := http.DefaultClient.Do(chatRequest(r.target+"/r/job/v1/chat/completions", largeCall))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			// 429 when another large call is in the window at that moment.
+			if resp.StatusCode != 402 && resp.StatusCode != 429 {
+				t.Errorf("large call: status %d", resp.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+	if status, body := do(t, chatRequest(r.target+"/v1/chat/completions", goodCall)); status != 200 {
+		t.Fatalf("small call after refusals: status %d: %s", status, body)
+	}
+}
+
+func TestFailedReservationDoesNotUseUpVelocity(t *testing.T) {
+	r := newRig(t, KeyConfig{USDPerMinute: "0.00062"})
+	r.ledger.db.Close()
+	// Were the first hold kept, the second call would be refused by velocity.
+	for range 2 {
+		if status, body := do(t, chatRequest(r.target+"/v1/chat/completions", largeCall)); status != http.StatusServiceUnavailable {
+			t.Fatalf("status %d: %s", status, body)
+		}
+	}
+}
+
+func TestRefundLeavesANewMinuteAlone(t *testing.T) {
+	s := &Server{windows: map[string]*spendWindow{"ci": {minute: 2, spent: 10}}}
+	s.refundVelocity(key{name: "ci", perMinute: 100}, 1, 7)
+	if got := s.windows["ci"].spent; got != 10 {
+		t.Fatalf("a hold from minute 1 changed minute 2: spent %d", got)
+	}
+}
+
 func TestRefusalsWithoutForwarding(t *testing.T) {
 	tests := []struct {
 		name, path, body string
