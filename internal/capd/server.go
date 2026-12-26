@@ -156,6 +156,7 @@ func New(cfg Config, ledger *Ledger) (*Server, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
+	names := map[string]bool{}
 	for _, k := range cfg.Keys {
 		parsed, err := parseKey(k)
 		if err != nil {
@@ -168,6 +169,11 @@ func New(cfg Config, ledger *Ledger) (*Server, error) {
 		if _, dup := s.keys[hash]; dup {
 			return nil, fmt.Errorf("key %q repeats another key's hash", k.Name)
 		}
+		// Budgets are stored by name, so two keys with one name would share them.
+		if names[k.Name] {
+			return nil, fmt.Errorf("two keys are named %q; key names must be unique", k.Name)
+		}
+		names[k.Name] = true
 		s.keys[hash] = parsed
 	}
 	for model, p := range cfg.Prices {

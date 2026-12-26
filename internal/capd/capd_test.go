@@ -373,6 +373,25 @@ func TestBadConfigsAreRefused(t *testing.T) {
 	}
 }
 
+func TestKeyNamesMustBeUnique(t *testing.T) {
+	ledger, _, err := Open(filepath.Join(t.TempDir(), "l.db"), "NORMAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	_, err = New(Config{
+		OpenAIURL: "http://x",
+		Keys: []KeyConfig{
+			{Name: "ci", SHA256: HashKey("a"), BudgetUSD: "0.00001"},
+			{Name: "ci", SHA256: HashKey("b"), BudgetUSD: "100"},
+		},
+		Prices: map[string]ModelPrice{"m": {Input: "1", Output: "1"}},
+	}, ledger)
+	if err == nil || !strings.Contains(err.Error(), `"ci"`) {
+		t.Fatalf("two keys named ci share one budget and must be refused by name, got %v", err)
+	}
+}
+
 func TestSynchronousSettingIsChecked(t *testing.T) {
 	if _, _, err := Open(filepath.Join(t.TempDir(), "l.db"), "OFF"); err == nil {
 		t.Fatal("synchronous=OFF accepted")
