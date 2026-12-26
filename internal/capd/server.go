@@ -532,6 +532,9 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, path, base, apiKe
 
 func (s *Server) forwardFree(w http.ResponseWriter, r *http.Request, path string) {
 	base, apiKey := s.upstream(path)
+	if path == "/v1/models" && s.anthropic != "" && (s.openai == "" || r.Header.Get("anthropic-version") != "") {
+		base, apiKey = s.anthropic, s.anthropicKey
+	}
 	if base == "" {
 		s.fail(w, path, http.StatusNotFound, "not_found", "no upstream is configured for this API")
 		return
@@ -541,6 +544,7 @@ func (s *Server) forwardFree(w http.ResponseWriter, r *http.Request, path string
 		s.fail(w, path, http.StatusBadGateway, "upstream_error", "the upstream request could not be built")
 		return
 	}
+	req.URL.RawQuery = r.URL.RawQuery
 	resp, err := s.client.Do(req)
 	if err != nil {
 		s.fail(w, path, http.StatusBadGateway, "upstream_error", "the provider could not be reached")
