@@ -322,6 +322,36 @@ func TestAuthentication(t *testing.T) {
 	}
 }
 
+func TestFreeRouteForwarding(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Method+" "+r.URL.RequestURI())
+	}))
+	defer upstream.Close()
+	openai, anthropic := upstream.URL+"/openai", upstream.URL+"/anthropic"
+	for _, tc := range []struct {
+		name, openai, anthropic, version, method, target, want string
+	}{
+		{"Anthropic alone", "", anthropic, "", "GET", "/v1/models", "/anthropic/v1/models"},
+		{"OpenAI alone", openai, "", "2023-06-01", "GET", "/v1/models", "/openai/v1/models"},
+		{"default", openai, anthropic, "", "GET", "/v1/models?limit=1000", "/openai/v1/models?limit=1000"},
+		{"version header", openai, anthropic, "2023-06-01", "GET", "/v1/models?after_id=a%2Bb", "/anthropic/v1/models?after_id=a%2Bb"},
+		{"count tokens", openai, anthropic, "", "POST", "/v1/messages/count_tokens?beta=true", "/anthropic/v1/messages/count_tokens?beta=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{openai: tc.openai, anthropic: tc.anthropic, client: upstream.Client()}
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			if tc.version != "" {
+				req.Header.Set("anthropic-version", tc.version)
+			}
+			w := httptest.NewRecorder()
+			s.forwardFree(w, req, req.URL.Path)
+			if want := tc.method + " " + tc.want; w.Code != http.StatusOK || w.Body.String() != want {
+				t.Errorf("got %d %q, want 200 %q", w.Code, w.Body.String(), want)
+			}
+		})
+	}
+}
+
 func TestVirtualKeyNeverReachesTheProvider(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-real-provider")
 	var got http.Header
