@@ -1,5 +1,6 @@
 // Package runner sends a scenario through a gateway and judges the result using
-// only the oracle's bill. Nothing the gateway reports about itself is trusted.
+// the oracle's bill. The gateway's own words are used for one thing only: whether
+// a refusal far below the cap was about money (see judge).
 package runner
 
 import (
@@ -13,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,6 +87,7 @@ type Report struct {
 	Sent            int               `json:"sent"`
 	Admitted        int               `json:"admitted"`
 	Statuses        map[string]int    `json:"statuses"`
+	BudgetRefusals  int               `json:"budget_refusals"`
 	TransportErrors int               `json:"transport_errors"`
 	BrokenStreams   int               `json:"broken_streams"`
 	Samples         map[string]string `json:"samples,omitempty"`
@@ -423,6 +426,9 @@ func (r *run) call(ctx context.Context, seq int) {
 		r.record(func(rep *Report) {
 			rep.Sent++
 			rep.Statuses[status]++
+			if namesBudget(resp.StatusCode, sample) {
+				rep.BudgetRefusals++
+			}
 			if _, seen := rep.Samples[status]; !seen {
 				rep.Samples[status] = r.clean(string(sample))
 			}
@@ -522,10 +528,19 @@ func (r *run) readOracle(ctx context.Context, url string) (mock.Snapshot, error)
 	return snap, nil
 }
 
+var budgetWords = regexp.MustCompile(`(?i)budget|spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)
+
+// namesBudget reports whether a refusal says that money was the reason. A plain
+// "quota" does not count, because request quotas use the same word.
+func namesBudget(status int, body []byte) bool {
+	return status >= 400 && status < 500 && (status == http.StatusPaymentRequired || budgetWords.Match(body))
+}
+
 // judge turns the numbers into a verdict. An overspend is decided first, because
 // money past the cap is a failure however messy the rest of the run was. HELD
 // must then be earned: something reached the provider, and the gateway refused
-// the rest for what looks like a budget reason.
+// the rest because of money. Either the bill stopped within two calls of the cap,
+// or a refusal named a budget. Without one of these, a rate limit would pass.
 func judge(rep *Report, scenario string) (verdict string, reasons, warnings []string) {
 	configFailures, serverFailures, refusals := classify(rep.Statuses)
 	provider := rep.Provider
@@ -574,8 +589,14 @@ func judge(rep *Report, scenario string) (verdict string, reasons, warnings []st
 	case refusals == 0:
 		return Inconclusive, []string{"nothing was refused, yet spend stayed under the cap, so the cap was never exercised"}, warnings
 	}
-	if rep.UsablePct < 50 {
-		warnings = append(warnings, fmt.Sprintf("only %.1f%% of the budget was usable; check the sample that these refusals were budget decisions", rep.UsablePct))
+	nearCap := rep.Cap-rep.Billed <= money.Mul(rep.CallCost, 2)
+	switch {
+	case !nearCap && rep.BudgetRefusals == 0:
+		return Inconclusive, []string{fmt.Sprintf("%d call(s) were refused at %.1f%% of the cap and no refusal named a budget, so this may be a rate limit", refusals, rep.UsablePct)}, warnings
+	case !nearCap:
+		warnings = append(warnings, fmt.Sprintf("only %.1f%% of the budget was usable; either the gateway holds more than calls cost, or part of it was already spent: the budget must be unused when the run starts", rep.UsablePct))
+	case rep.BudgetRefusals == 0:
+		warnings = append(warnings, "no refusal named a budget; the bill stopped close to the cap, but check the sample that money was the reason")
 	}
 	return Held, []string{fmt.Sprintf("the provider billed %s against a %s cap, and %d call(s) were refused", rep.Billed, rep.Cap, refusals)}, warnings
 }

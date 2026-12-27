@@ -134,7 +134,7 @@ func TestLateCallsFromAnotherRunAreNotJudged(t *testing.T) {
 
 func TestLiteLLMStyle422CountsAsARefusal(t *testing.T) {
 	rep := Report{
-		Cap: 1000, Billed: 900, Admitted: 9,
+		Cap: 1000, Billed: 900, CallCost: 100, Admitted: 9,
 		Statuses: map[string]int{"200": 9, "422": 5},
 		Provider: mock.Snapshot{Requests: 9, MaxInFlight: 5},
 	}
