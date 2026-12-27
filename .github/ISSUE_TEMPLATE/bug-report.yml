@@ -7,6 +7,8 @@ body:
     attributes:
       value: |
         Thanks for reporting this. Please remove API keys, provider credentials and private endpoint details before submitting.
+
+        Did you find a problem in a gateway, and not in capproof? Please use a [private report](https://github.com/NAMAN-VERMA-02/capproof/security/advisories/new) instead, so its maintainers can respond first.
   - type: textarea
     id: summary
     attributes:
