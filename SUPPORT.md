@@ -24,4 +24,4 @@ Please do not include API keys, tokens, billing details, or other private data i
 
 ## Security reports
 
-Do not report security vulnerabilities in a public issue. Follow the process in `SECURITY.md` instead.
+Do not report security vulnerabilities in a public issue. Follow the process in `SECURITY.md` instead. The same goes for results about someone else's gateway: its maintainers get a chance to respond first.
