@@ -8,7 +8,7 @@ capproof asks one question: when things go wrong, does a gateway's LLM spend cap
    └───────────── reads the bill, with a token only the runner holds ◀───┘
 ```
 
-The verdict (`HELD`, `BREACHED`, `INCONCLUSIVE`, could not run) uses only the oracle's bill. Nothing the gateway reports about itself is trusted.
+The verdict (`HELD`, `BREACHED`, `INCONCLUSIVE`, could not run) uses only the oracle's bill for what was spent. The gateway's own words count in one place: when the bill stops far below the cap, `HELD` needs a refusal that names a budget. Without one the verdict is `INCONCLUSIVE`.
 
 ## Packages
 | Package | Job |

@@ -10,9 +10,9 @@ No. The demo in the [README](README.md) uses Go with a fake provider, so no API 
 
 ## What do the verdicts mean?
 
-- HELD (exit code 0): calls reached the provider, the gateway refused the rest, and the bill stayed within the cap.
+- HELD (exit code 0): calls reached the provider, the gateway refused the rest because of money, and the bill stayed within the cap.
 - BREACHED (exit code 1): the provider billed more than the cap.
-- INCONCLUSIVE (exit code 2): the run cannot show either result, for example because of auth failures or crashes.
+- INCONCLUSIVE (exit code 2): the run cannot show either result, for example because of auth failures, crashes or a rate limit.
 - Could not run (exit code 3): the setup is wrong, or the test could not have failed, so the result should not be read as a cap that held.
 
 ## Which scenarios are included?
