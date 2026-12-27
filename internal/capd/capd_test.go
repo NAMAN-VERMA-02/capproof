@@ -609,3 +609,60 @@ func TestSplitRun(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamHTMLPromptDoesNotInflateHold(t *testing.T) {
+	prompt := strings.Repeat("<a>&", 1000)
+	makeBody := func(stream bool) []byte {
+		var buf strings.Builder
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(map[string]any{
+			"model":      "gpt-4o-mini",
+			"max_tokens": 1,
+			"stream":     stream,
+			"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(strings.TrimSuffix(buf.String(), "\n"))
+	}
+
+	nonStreamBody := makeBody(false)
+	streamBody := makeBody(true)
+
+	rewritten, err := requestUsage(streamBody)
+	if err != nil {
+		t.Fatalf("requestUsage: %v", err)
+	}
+	for _, esc := range []string{`\u003c`, `\u003e`, `\u0026`} {
+		if strings.Contains(string(rewritten), esc) {
+			t.Fatalf("requestUsage HTML-escaped prompt bytes with %s (len %d vs original %d)", esc, len(rewritten), len(streamBody))
+		}
+	}
+
+	// Both stream:false and stream:true should fit inside the same $0.002 budget.
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{"non-stream", nonStreamBody},
+		{"stream", streamBody},
+	} {
+		r := newRig(t, KeyConfig{BudgetUSD: "0.002"})
+		req, err := http.NewRequest(http.MethodPost, r.target+"/v1/chat/completions", strings.NewReader(string(tc.body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s request: %v", tc.name, err)
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200 (body: %s)", tc.name, resp.StatusCode, string(bodyBytes))
+		}
+	}
+}
