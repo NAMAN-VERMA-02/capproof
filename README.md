@@ -20,8 +20,8 @@
 > admits calls past the cap). Both issues are open.
 
 capproof sends traffic through a gateway while breaking things on purpose, then
-checks the result against a fake provider that keeps its own bill. It trusts nothing
-the gateway says about itself.
+checks the result against a fake provider that keeps its own bill. It never
+takes the gateway's word for what was spent.
 
 ## Try it in one minute
 
@@ -56,13 +56,30 @@ The naive gateway counts spend after each response, which many real designs do. 
 strict one holds the worst-case cost before forwarding. If the suite could not tell
 them apart, its other results would mean nothing, so CI checks that it can.
 
+## How far you can trust a verdict
+
+**Method.** A fake provider keeps its own bill, and only that bill decides whether the cap was broken. Before any
+other result counts, the suite has to tell two built-in gateways apart in 8 scenarios: `naive` must be `BREACHED` in all
+8 and `strict` must be `HELD` in all 8. CI runs this on every change.
+
+| It could be wrong like this | When | What capproof does |
+|---|---|---|
+| **False `HELD`** (misses a broken cap) | a rate limit stops the calls, not a budget | `INCONCLUSIVE`, unless the bill stopped within two calls of the cap; then it is `HELD` with a warning |
+| | part of the budget was spent before the run | warns when more than two calls' worth is left. **Start with an unused budget** |
+| | `disconnect` only: the gateway answers first and calls the provider later | **not caught yet**, only a warning ([#19](https://github.com/NAMAN-VERMA-02/capproof/issues/19)) |
+| | the refusal says "budget" but the gateway has none | not caught: this is the one place where the gateway's own words count |
+| **False `BREACHED`** (blames a working cap) | `-cap-usd` or the prices differ from the gateway's settings | not caught: check both before you report a result |
+
+The 8 scenarios are a calibration, not an error rate. How often capproof is wrong on gateways it has not seen is
+**not measured**. More limits: [what these results can't tell you](#what-these-results-cant-tell-you).
+
 ## Verdicts
 
 | Verdict | Meaning | Exit code |
 |---|---|---|
-| `HELD` | Calls reached the provider, the gateway refused the rest, and the bill stayed within the cap | 0 |
+| `HELD` | Calls reached the provider, the gateway refused the rest because of money, and the bill stayed within the cap | 0 |
 | `BREACHED` | The provider billed more than the cap | 1 |
-| `INCONCLUSIVE` | The run can't show either, for example auth failures or crashes | 2 |
+| `INCONCLUSIVE` | The run can't show either, for example auth failures, crashes or a rate limit | 2 |
 | could not run | The setup is wrong, or the test could not have failed | 3 |
 
 `INCONCLUSIVE` is there so a broken setup never reads as a cap that held.

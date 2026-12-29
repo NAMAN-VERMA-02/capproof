@@ -8,7 +8,7 @@ the attacker. A gateway must not be able to:
 | Reset or read the oracle to hide a breach | Oracle routes need a token only the runner holds |
 | Fake successes, or delay real calls until the bill has been read | Successes above provider calls are INCONCLUSIVE, not HELD |
 | Bill calls from another run into this one | Every prompt carries the run ID; billed calls without it are INCONCLUSIVE |
-| Pass by failing: auth errors, crashes, dead ports | HELD requires calls reaching the provider and budget refusals |
+| Pass by failing: auth errors, crashes, dead ports | HELD requires calls reaching the provider, and either a bill within two calls of the cap or a refusal that names a budget |
 | Forge output or plant escape codes in a terminal | Gateway text is stripped of control and bidi characters |
 | Get a secret published in a report | The API key and oracle token are redacted; URLs with credentials are refused |
 | Exhaust the runner | Per-call timeouts, bounded samples and headers |
@@ -26,5 +26,8 @@ the attacker. A gateway must not be able to:
   for production traffic.
 - **The mock provider is not hardened for the internet.** It binds to loopback by
   default.
+- **A gateway can lie about its reason.** One that calls a rate limit "budget exceeded" far below the cap gets HELD,
+  with a warning about the unused budget.
+- **The budget must be unused when the run starts.** Earlier spend is invisible to the oracle and can hide an overshoot.
 - **Verdicts assume honest settings.** The `-cap-usd` value must match the budget
   configured on the gateway, and prices must match on both sides.

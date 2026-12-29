@@ -13,6 +13,7 @@ go test -run '^$' -bench Admission ./internal/capd     # durable admission cost
 | Area | Files | Proves |
 |---|---|---|
 | The suite can tell good from bad | `internal/control/control_test.go` | `TestSuiteTellsControlsApart`: 8 scenarios where the naive gateway must be BREACHED and the strict gateway HELD. If this fails, no other verdict is trustworthy. |
+| A rate limit is not a budget | `internal/runner/evidence_test.go` | a gateway without a budget that stops after 6 calls is `INCONCLUSIVE`, and a partly spent budget is warned about |
 | capd keeps the cap | `internal/capd/capd_test.go`, `chaos_test.go` | the cap holds under every injected fault; concurrent reservations never overbook; the ledger fails closed; bad configs are rejected; seeded random faults (resets, stalls, early closes, fragments, cancelled clients, missing or malformed usage) never break the invariants |
 | capd survives a crash | `cmd/capd/crash_test.go` | after the binary is killed mid-stream, the ledger is never below the bill |
 | The runner is honest | `internal/runner/runner_test.go` | verdicts come only from the oracle |

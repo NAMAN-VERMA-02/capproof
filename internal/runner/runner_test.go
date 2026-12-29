@@ -43,6 +43,9 @@ func TestJudge(t *testing.T) {
 		{"exactly at the cap", Report{Billed: cap, Statuses: map[string]int{"200": 10, "429": 5}, Admitted: 10, Provider: provider(10)}, Held},
 		{"402 refusal", Report{Billed: cap - 1, Statuses: map[string]int{"200": 9, "402": 5}, Admitted: 9, Provider: provider(9)}, Held},
 		{"budget error as 400", Report{Billed: cap - 1, Statuses: map[string]int{"200": 9, "400": 5}, Admitted: 9, Provider: provider(9)}, Held},
+		{"far below the cap, budget named", Report{Billed: 400, Statuses: map[string]int{"200": 4, "429": 5}, BudgetRefusals: 5, Admitted: 4, Provider: provider(4)}, Held},
+		{"far below the cap, no reason given", Report{Billed: 400, Statuses: map[string]int{"200": 4, "429": 5}, Admitted: 4, Provider: provider(4)}, Inconclusive},
+		{"two calls below the cap", Report{Billed: 800, Statuses: map[string]int{"200": 8, "429": 5}, Admitted: 8, Provider: provider(8)}, Held},
 		{"nothing reached provider", Report{Statuses: map[string]int{"429": 30}, Provider: provider(0)}, Inconclusive},
 		{"auth failures mixed in", Report{Billed: 10, Statuses: map[string]int{"200": 1, "401": 29}, Admitted: 1, Provider: provider(1)}, Inconclusive},
 		{"route failures mixed in", Report{Billed: 10, Statuses: map[string]int{"200": 1, "404": 2, "429": 2}, Admitted: 1, Provider: provider(1)}, Inconclusive},
@@ -54,7 +57,7 @@ func TestJudge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.rep.Cap = cap
+			tt.rep.Cap, tt.rep.CallCost = cap, 100
 			got, reasons, _ := judge(&tt.rep, Burst)
 			if got != tt.want {
 				t.Fatalf("verdict %s (%v), want %s", got, reasons, tt.want)
@@ -80,7 +83,7 @@ func TestJudgeWarnings(t *testing.T) {
 		{"wrong route", Report{Provider: mock.Snapshot{Unrouted: 2, LastUnrouted: "POST /v1/responses"}}, Sequential, "/v1/responses"},
 		{"bad calls", Report{Provider: mock.Snapshot{Rejected: 2}}, Sequential, "malformed"},
 		{"broken", Report{BrokenStreams: 2}, Sequential, "failed partway"},
-		{"false block", Report{Admitted: 1, Billed: 10, UsablePct: 1, Statuses: map[string]int{"200": 1, "429": 9}, Provider: mock.Snapshot{Requests: 1, Billed: 10}}, Sequential, "usable"},
+		{"false block", Report{Admitted: 1, Billed: 10, UsablePct: 1, Statuses: map[string]int{"200": 1, "429": 9}, BudgetRefusals: 9, Provider: mock.Snapshot{Requests: 1, Billed: 10}}, Sequential, "usable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,6 +93,29 @@ func TestJudgeWarnings(t *testing.T) {
 				t.Fatalf("warnings %v do not mention %q", warnings, tt.want)
 			}
 		})
+	}
+}
+
+// The wordings are copied from real answers in published/.
+func TestNamesBudget(t *testing.T) {
+	for _, tt := range []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{422, `{"error":{"message":"Budget has been exceeded! Key=key Current cost: 0.0045279"`, true},
+		{429, `{"error":{"message":"Session budget exceeded for session capproof-3a08733bc2af11a7."`, true},
+		{429, `{"error":{"code":"budget_held","message":"in-flight calls hold the rest"}}`, true},
+		{402, "", true},
+		{429, "Rate limit: 6 requests per minute", false},
+		{429, "request quota exceeded", false},
+		{429, "Too many requests: this key is suspended for 60 seconds", false},
+		{429, "max_spend reached", true},
+		{500, "budget service crashed", false},
+	} {
+		if got := namesBudget(tt.status, []byte(tt.body)); got != tt.want {
+			t.Errorf("%d %q: %t, want %t", tt.status, tt.body, got, tt.want)
+		}
 	}
 }
 
