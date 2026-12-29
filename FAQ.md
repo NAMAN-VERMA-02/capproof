@@ -17,11 +17,11 @@ No. The demo in the [README](README.md) uses Go with a fake provider, so no API 
 
 ## Which scenarios are included?
 
-The README lists the scenarios, including burst, sequential and disconnect, plus options for later waves and broken usage reporting. See [TESTING.md](TESTING.md) for what each test proves.
+`capproof check` runs seven of them, listed in the [README](README.md#scenarios). See [TESTING.md](TESTING.md) for what each test proves.
 
 ## Can I test a real gateway?
 
-Yes. The `adapters` directory has setups for LiteLLM, Bifrost and capd, each on an internal Docker network with fake keys. Follow the adapter guide for the gateway you want to test, and check the published results before comparing numbers.
+Yes, with [`capproof check`](README.md#test-your-own-gateway). For three gateways nothing has to be set up by hand: the `adapters` directory has setups for LiteLLM, Bifrost and capd, each on an internal Docker network with fake keys. Follow the adapter guide for the gateway you want to test, and check the published results before comparing numbers.
 
 ## Can I test a real provider?
 

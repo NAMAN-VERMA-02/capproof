@@ -347,14 +347,22 @@ func (rep *checkReport) Headline() string {
 func (rep *checkReport) summary() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s\n", rep.Headline())
+	var notes []string
+	from := map[string][]string{} // several scenarios often share a note
 	for _, r := range rep.Results {
-		var notes []string
+		own := r.Warnings
 		if r.Verdict == runner.Inconclusive {
-			notes = append(notes, r.Reasons...)
+			own = append(slices.Clone(r.Reasons), own...)
 		}
-		for _, note := range append(notes, r.Warnings...) {
-			fmt.Fprintf(&b, "  %s: %s\n", r.ID, note)
+		for _, note := range own {
+			if from[note] == nil {
+				notes = append(notes, note)
+			}
+			from[note] = append(from[note], r.ID)
 		}
+	}
+	for _, note := range notes {
+		fmt.Fprintf(&b, "\n%s: %s\n", strings.Join(from[note], ", "), note)
 	}
 	return b.String()
 }

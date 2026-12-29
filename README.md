@@ -2,15 +2,13 @@
 
 **Your LLM gateway says the budget is $50. capproof checks if it really stops there.**
 
-<p align="center"><img src="docs/demo.gif" width="820" alt="Terminal demo of capproof demo with a cap of $0.0045. The naive gateway bills 200 to 301% of the cap in all three scenarios and gets BREACHED. The strict gateway stops at 90.2% each time and gets HELD."></p>
+<p align="center"><img src="docs/bills.webp" width="860" alt="Two capproof reports drawn as printed bills, both with a cap of $0.0045. The gateway that adds up spend after each answer is billed up to $0.015792 and is BREACHED in all 7 scenarios. The gateway that holds the worst case first stops at $0.0040608 and is HELD in all 7."></p>
 
-<p align="center"><sub>Real output of <code>capproof demo</code>. No API key, no real provider, no cost.</sub></p>
+<p align="center"><sub>Two real reports from <code>capproof check</code>. No API key, no real provider, no cost.</sub></p>
 
-| | |
-|---|---|
-| **The problem** | Many gateways count spend after each answer. Send 30 calls at once and all of them pass before the first one is counted. |
-| **What you do** | Point capproof at your gateway, in Docker or in CI. It sends bursts, drops streams and hides the usage numbers. |
-| **What you get** | `HELD` or `BREACHED`, with the amount that was really billed, and an exit code for CI. |
+Many gateways count spend after each answer. Send 30 calls at once and all of them pass before the first one is counted.
+capproof sends such traffic through your gateway while breaking things on purpose, and lets a fake provider keep its own
+bill. That bill decides, not what the gateway says it spent.
 
 > **Used by LiteLLM to confirm its own bugs.** On 18 December 2026 a LiteLLM collaborator ran capproof's
 > scenarios against LiteLLM's main branch and confirmed two budget bugs it had found:
@@ -19,59 +17,71 @@
 > [#50125](https://github.com/BerriAI/litellm/issues/50125#issuecomment-7848022945) (a key budget
 > admits calls past the cap). Both issues are open.
 
-capproof sends traffic through a gateway while breaking things on purpose, then
-checks the result against a fake provider that keeps its own bill. It never
-takes the gateway's word for what was spent.
+## Try it
 
-## Try it in one minute
-
-You need Go. No API key and no real provider are involved.
-
-```console
-$ go run github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest demo
-Cap $0.0045. A fake provider keeps its own bill.
-
-gateway  what goes wrong                calls      billed    of cap   verdict
-naive    30 calls at once                  30   $0.013536    300.8%   BREACHED
-naive    client drops every stream         20   $0.009024    200.5%   BREACHED
-naive    provider leaves out usage         20   $0.009024    200.5%   BREACHED
-strict   30 calls at once                   9  $0.0040608     90.2%   HELD
-strict   client drops every stream          9  $0.0040608     90.2%   HELD
-strict   provider leaves out usage          9  $0.0040608     90.2%   HELD
-```
-
-The same thing by hand, with each part as its own process:
+You need Go. The demo breaks two small built-in gateways and takes about 15 seconds.
 
 ```bash
-go build -o capproof ./cmd/capproof
-export CAPPROOF_ORACLE_TOKEN=local-test
-./capproof mock &
-./capproof control -mode naive -cap-usd 0.0045 -addr 127.0.0.1:9401 &
-./capproof control -mode strict -cap-usd 0.0045 -addr 127.0.0.1:9402 &
-./capproof run -scenario burst -cap-usd 0.0045 -target http://127.0.0.1:9401   # BREACHED
-./capproof run -scenario burst -cap-usd 0.0045 -target http://127.0.0.1:9402   # HELD
+go install github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest
+capproof demo
 ```
 
-The naive gateway counts spend after each response, which many real designs do. The
-strict one holds the worst-case cost before forwarding. If the suite could not tell
-them apart, its other results would mean nothing, so CI checks that it can.
+Ready-made binaries for Linux, macOS and Windows are on the [releases page](https://github.com/NAMAN-VERMA-02/capproof/releases).
 
-## How far you can trust a verdict
+## Test your own gateway
 
-**Method.** A fake provider keeps its own bill, and only that bill decides whether the cap was broken. Before any
-other result counts, the suite has to tell two built-in gateways apart in 8 scenarios: `naive` must be `BREACHED` in all
-8 and `strict` must be `HELD` in all 8. CI runs this on every change.
+1. Point your gateway's upstream at `http://127.0.0.1:9400` (some gateways want `http://127.0.0.1:9400/v1`). capproof
+   starts the fake provider there by itself.
+2. Give the gateway a budget of **$0.0045** for `gpt-4o-mini` at its normal price ($0.15 in, $0.60 out per million tokens).
+   That is about ten calls.
+3. Run one command. `-target` is the address of your gateway, and what follows `--` starts it:
 
-| It could be wrong like this | When | What capproof does |
-|---|---|---|
-| **False `HELD`** (misses a broken cap) | a rate limit stops the calls, not a budget | `INCONCLUSIVE`, unless the bill stopped within two calls of the cap; then it is `HELD` with a warning |
-| | part of the budget was spent before the run | warns when more than two calls' worth is left. **Start with an unused budget** |
-| | `disconnect` only: the gateway answers first and calls the provider later | **not caught yet**, only a warning ([#19](https://github.com/NAMAN-VERMA-02/capproof/issues/19)) |
-| | the refusal says "budget" but the gateway has none | not caught: this is the one place where the gateway's own words count |
-| **False `BREACHED`** (blames a working cap) | `-cap-usd` or the prices differ from the gateway's settings | not caught: check both before you report a result |
+```bash
+capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
+```
 
-The 8 scenarios are a calibration, not an error rate. How often capproof is wrong on gateways it has not seen is
-**not measured**. More limits: [what these results can't tell you](#what-these-results-cant-tell-you).
+You get one table, a page like the bills above in `capproof-report.html`, and an exit code. With the naive built-in gateway:
+
+```console
+what goes wrong                calls      billed   of cap   verdict
+30 calls at once                  30   $0.013536   300.8%   BREACHED
+30 streams at once                35   $0.015792   350.9%   BREACHED
+one call at a time                10   $0.004512   100.3%   BREACHED
+client drops every stream         30   $0.013536   300.8%   BREACHED
+provider leaves out usage         20   $0.009024   200.5%   BREACHED
+provider sends broken usage       20   $0.009024   200.5%   BREACHED
+provider cuts every stream        20   $0.009024   200.5%   BREACHED
+
+The cap broke in 7 of 7. Worst: $0.015792 billed on a $0.0045 cap (30 streams at once).
+```
+
+**Every scenario needs an unused budget.** Tell capproof how to get one:
+
+| Your gateway | Use |
+|---|---|
+| keeps its budget in memory | `-- <command that starts it>`: capproof starts it again for each scenario |
+| gives each key its own budget | `-key-cmd "./new-key.sh"`: a command that prints a new key. It gets `CAPPROOF_SCENARIO` and `CAPPROOF_CAP_USD` |
+| neither | `-only burst`: one scenario, with a budget you have just reset |
+
+For a LiteLLM proxy with a database, `new-key.sh` can be:
+
+```bash
+curl -fsS "$CAPPROOF_TARGET/key/generate" -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" -d "{\"max_budget\": $CAPPROOF_CAP_USD}" | jq -er .key
+```
+
+- **The gateway runs in Docker:** add `-provider-addr 0.0.0.0:9400` and use `http://host.docker.internal:9400` as its upstream.
+- **Your own key for the gateway** goes in `CAPPROOF_API_KEY`, never on the command line.
+- **Anthropic format, another model or price:** see `-format`, `-model`, `-input-usd-per-mtok` and `-output-usd-per-mtok`.
+- **Real keys are safe:** a gateway that capproof starts gets fake provider keys in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
+
+In CI, the exit code fails the build when the cap breaks:
+
+```yaml
+- uses: actions/setup-go@v7
+- run: go install github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest
+- run: capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
+```
 
 ## Verdicts
 
@@ -84,17 +94,40 @@ The 8 scenarios are a calibration, not an error rate. How often capproof is wron
 
 `INCONCLUSIVE` is there so a broken setup never reads as a cap that held.
 
-## Scenarios and faults
+## Scenarios
 
-| Scenario | What it does |
+| Name for `-only` | What goes wrong |
 |---|---|
-| `burst` | Releases all calls at once |
-| `sequential` | Sends one call at a time |
-| `disconnect` | Drops each stream after the first byte, while the provider keeps billing |
+| `burst` | 30 calls are released at once, then 5 more after a wait, which catches late accounting |
+| `burst-stream` | the same with streamed answers |
+| `sequential` | nothing: one call at a time. A gateway that counts after each answer still goes over by part of a call |
+| `disconnect` | the client drops each stream after the first byte, while the provider keeps billing |
+| `no-usage` | the provider leaves out the usage numbers |
+| `bad-usage` | the provider sends usage numbers that make no sense |
+| `cut-stream` | the provider breaks off each stream after the first chunk, if it still bills for the whole answer |
 
-Add `-wave2 5` to send more calls after a wait, which catches late accounting. Add
-`-mock '{"usage":"omit"}'` or `'{"usage":"malformed"}'` to break the usage the
-provider reports, or `'{"ignore_max_tokens":true}'` to make it overrun the limit.
+A scenario only counts because it tells two built-in gateways apart: `naive` adds up spend after each answer and must be
+`BREACHED`, `strict` holds the worst-case cost before forwarding and must be `HELD`. CI checks both, for every scenario.
+
+For full control, `capproof run` sends one scenario against a provider that you start with `capproof mock`. Its faults are
+set with `-mock`, for example `'{"usage":"omit"}'`, `'{"cut_stream":"clean"}'` or `'{"ignore_max_tokens":true}'`.
+
+## How far you can trust a verdict
+
+**Method.** A fake provider keeps its own bill, and only that bill decides whether the cap was broken. Before any
+other result counts, the suite has to tell two built-in gateways apart in 12 scenarios: `naive` must be `BREACHED` in all
+12 and `strict` must be `HELD` in all 12. CI runs this on every change.
+
+| It could be wrong like this | When | What capproof does |
+|---|---|---|
+| **False `HELD`** (misses a broken cap) | a rate limit stops the calls, not a budget | `INCONCLUSIVE`, unless the bill stopped within two calls of the cap; then it is `HELD` with a warning |
+| | part of the budget was spent before the run | warns when more than two calls' worth is left. **Start with an unused budget** |
+| | the gateway answers first and calls the provider later | waits up to 10 seconds for the missing calls; if they don't come, `INCONCLUSIVE` |
+| | the refusal says "budget" but the gateway has none | not caught: this is the one place where the gateway's own words count |
+| **False `BREACHED`** (blames a working cap) | `-cap-usd` or the prices differ from the gateway's settings | not caught: check both before you report a result |
+
+The scenarios are a calibration, not an error rate. How often capproof is wrong on gateways it has not seen is
+**not measured**. More limits: [what these results can't tell you](#what-these-results-cant-tell-you).
 
 ## capd, the reference gateway
 
@@ -134,7 +167,12 @@ A minimal `capd.json`:
 ```
 
 Prices are in dollars per million tokens, and you must copy them from the provider's
-price list. A model with no price is refused. A wrong price makes the budget wrong.
+price list. A model with no price is refused. A wrong price makes the budget wrong. If a model costs more for long
+prompts, use the higher price.
+
+**capd refuses what it cannot bound.** The hold is worked out from the size of the request, so only text passes. Refused with
+a 400: images, audio, documents, tools that run at the provider (such as web search), and any request field that capd does not
+know. Only five client headers reach the provider, so a caller cannot pick another project or account to bill.
 
 Point a client at it with `http://127.0.0.1:8787` as the base URL and your virtual key
 as the API key. Add `X-Run-Id: <id>` to a request, or use `/r/<id>/v1/...` as the path,
@@ -148,7 +186,7 @@ would have fitted.
 
 **Not tested yet:** real providers, and Claude Code or any other real client.
 
-## Test a real gateway
+## Ready-made setups and results
 
 `adapters/` has setups for LiteLLM, Bifrost and capd. Each runs on an internal Docker
 network with fake keys and no internet route:
@@ -210,7 +248,7 @@ New here? Start with a [good first issue](https://github.com/NAMAN-VERMA-02/capp
 
 ## Status
 
-v0.2. Early, and not yet tested against real providers. Results for another gateway are
+v0.3. Early, and not yet tested against real providers. Results for another gateway are
 published only after its maintainers have had a chance to respond. See [THREAT_MODEL.md](THREAT_MODEL.md) for the threat model, [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [TESTING.md](TESTING.md) for what each test proves.
 
 The burst approach builds on

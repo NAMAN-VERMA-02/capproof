@@ -13,7 +13,8 @@ The verdict (`HELD`, `BREACHED`, `INCONCLUSIVE`, could not run) uses only the or
 ## Packages
 | Package | Job |
 |---|---|
-| `internal/mock` | Fake provider speaking OpenAI Chat Completions and Anthropic Messages. It records what a real provider would have charged, independently of any gateway. Faults are injected here (missing or malformed usage, ignored `max_tokens`). |
+| `cmd/capproof` | The commands. `check` starts the fake provider, gets a fresh budget for each scenario (a restarted gateway or a new key), runs them through `internal/runner` and writes the table and the report page. |
+| `internal/mock` | Fake provider speaking OpenAI Chat Completions and Anthropic Messages. It records what a real provider would have charged, independently of any gateway. Faults are injected here (missing or malformed usage, streams cut halfway, ignored `max_tokens`). |
 | `internal/runner` | Sends a scenario (`burst`, `sequential`, `disconnect`, optional second wave) and judges the result from the oracle's bill. Also `bench`, which times calls on a fixed schedule from when each was *due*, so a slow target cannot hide its own queueing. |
 | `internal/control` | Two tiny gateways that calibrate the suite. `naive` counts spend after each response and must be BREACHED; `strict` holds the worst case first and must be HELD. If the suite could not tell them apart, no other result would mean anything. |
 | `internal/capd` | The reference gateway (below). |
@@ -30,7 +31,8 @@ client ─▶ authenticate virtual key ─▶ price the worst case ─▶ Reserv
                                                                                          or full hold if unknown
 ```
 - **Reserve before forwarding.** The worst-case cost of a call (bounded input plus `max_tokens` output) is written to a SQLite ledger and fsynced (`synchronous=FULL` by default) before anything is sent upstream.
-- **Settle after.** The true cost replaces the hold. If the cost is unknown (missing usage, dropped stream, crash), the full hold is charged.
+- **Refuse what has no bound.** The hold comes from the size of the body, so only text, client-side tools and known fields are accepted. An allowlist, because new API features keep arriving that bill for things the body does not show.
+- **Settle after.** The true cost replaces the hold. If the cost is unknown (missing usage, dropped stream, crash), the full hold is charged. A call that never left, because the connection failed, is free.
 - **Fail closed.** If the ledger is unavailable, no call is sent (503).
 - **Crash recovery.** On startup, holds left open by a crash are charged at their full amount.
 - **Shutdown.** SIGINT/SIGTERM stops accepting connections and waits up to 60 s for in-flight calls.

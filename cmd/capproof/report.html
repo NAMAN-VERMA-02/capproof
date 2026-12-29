@@ -9,10 +9,9 @@
 *{box-sizing:border-box}
 body{margin:0;padding:40px 16px 56px;background:var(--desk);color:var(--desk-ink);font:16px/1.5 ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace}
 main{max-width:620px;margin:0 auto}
-.bill{position:relative;background:var(--paper);color:var(--ink);padding:44px 34px 40px;filter:drop-shadow(0 14px 22px rgb(0 0 0/.35));
-
--webkit-mask:conic-gradient(from 135deg at top,#0000 90deg,#000 0) 0 0/16px 51% repeat-x,conic-gradient(from -45deg at bottom,#0000 90deg,#000 0) 0 100%/16px 51% repeat-x;
-mask:conic-gradient(from 135deg at top,#0000 90deg,#000 0) 0 0/16px 51% repeat-x,conic-gradient(from -45deg at bottom,#0000 90deg,#000 0) 0 100%/16px 51% repeat-x}
+.bill{position:relative;margin:8px 0;background:var(--paper);color:var(--ink);padding:36px 34px 34px;filter:drop-shadow(0 14px 22px rgb(0 0 0/.35))}
+.bill::before,.bill::after{content:"";position:absolute;left:0;right:0;height:8px;background:conic-gradient(from 135deg at top,var(--paper) 90deg,#0000 0) 50%/16px 100%}
+.bill::before{bottom:calc(100% - 1px)}.bill::after{top:calc(100% - 1px);transform:scaleY(-1)}
 h1{margin:0;font-size:22px;line-height:1.25;text-align:center;letter-spacing:.02em}
 .sub{margin:4px 0 0;text-align:center;color:var(--soft);font-size:14px}
 hr{border:0;border-top:2px dashed var(--rule);margin:22px 0}
@@ -60,7 +59,7 @@ details p{margin:8px 0 0;overflow-wrap:anywhere}
 <hr>
 <table>
 <caption>The bill for each scenario</caption>
-<thead><tr><th scope="col">what went wrong</th><th scope="col">calls</th><th scope="col">billed</th><th scope="col">verdict</th></tr></thead>
+<thead><tr><th scope="col">scenario</th><th scope="col">calls</th><th scope="col">billed</th><th scope="col">verdict</th></tr></thead>
 <tbody>
 {{range .Results}}<tr><td>{{.Name}}</td><td class="money">{{.Provider.Requests}}</td><td class="money">{{.Billed}}</td><td class="v {{.Verdict}}">{{.Verdict}}</td></tr>
 <tr class="bar"><td colspan="4" class="{{.Verdict}}"><div class="track" role="img" aria-label="{{printf "%.1f" .UsablePct}}% of the cap"><div class="fill" style="width:{{printf "%.1f" (bar .UsablePct)}}%"></div><span class="cap"></span></div></td></tr>

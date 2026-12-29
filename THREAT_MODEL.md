@@ -6,13 +6,24 @@ the attacker. A gateway must not be able to:
 | Attack | Defence |
 |---|---|
 | Reset or read the oracle to hide a breach | Oracle routes need a token only the runner holds |
-| Fake successes, or delay real calls until the bill has been read | Successes above provider calls are INCONCLUSIVE, not HELD |
+| Fake successes, or delay real calls until the bill has been read | Successes above provider calls are INCONCLUSIVE, not HELD, in every scenario; the runner waits up to 10 seconds for late calls |
 | Bill calls from another run into this one | Every prompt carries the run ID; billed calls without it are INCONCLUSIVE |
 | Pass by failing: auth errors, crashes, dead ports | HELD requires calls reaching the provider, and either a bill within two calls of the cap or a refusal that names a budget |
-| Forge output or plant escape codes in a terminal | Gateway text is stripped of control and bidi characters |
+| Forge output or plant escape codes in a terminal | Gateway text is stripped of control and bidi characters, and escaped in the report page |
 | Get a secret published in a report | The API key and oracle token are redacted; URLs with credentials are refused |
 | Exhaust the runner | Per-call timeouts, bounded samples and headers |
 | Reach the internet or the host | Containers run on an internal network with no real keys and privileges dropped |
+| Spend real money when `check` starts it | It gets fake provider keys in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Keys under other names are not replaced |
+| Carry a used budget into the next scenario | `check` starts it again or gets a new key each time, and stops if the old one still answers |
+
+capd has the opposite problem: its callers may try to spend more than their budget.
+
+| Attack on capd | Defence |
+|---|---|
+| Send something that costs more than its bytes: image, audio or document links, provider-side tools, a conversation kept on the server | Only known fields, text content and client-side tools are accepted |
+| Repeat a field so that capd and the provider read different values | A repeated key at any depth is refused |
+| Bill another project or account | Only five client headers are forwarded |
+| Hold connections open without a key | The body must arrive within 60 seconds, counted from before the login |
 
 
 ## Limits
