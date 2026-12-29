@@ -16,9 +16,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +38,9 @@ const (
 	maxTrackedRuns  = 10_000
 )
 
+// bodyTimeout bounds how long a client may take to send a request body.
+var bodyTimeout = 60 * time.Second
+
 var runIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // hopByHop headers describe one connection and must not cross the proxy.
@@ -43,6 +48,10 @@ var hopByHop = []string{
 	"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
 	"Proxy-Connection", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
 }
+
+// forwarded lists the only client headers a provider sees. The virtual key, cookies
+// and headers that pick another project or account to bill never cross.
+var forwarded = []string{"Accept", "Anthropic-Beta", "Anthropic-Version", "Content-Type", "User-Agent"}
 
 // ModelPrice is what a config file says about one model, in dollars per million tokens.
 type ModelPrice struct {
@@ -192,6 +201,10 @@ func parseKey(k KeyConfig) (key, error) {
 	if k.Name == "" {
 		return out, errors.New("a key needs a name")
 	}
+	// Run budgets are stored as key:run, so a colon could make two of them one.
+	if strings.Contains(k.Name, ":") {
+		return out, errors.New("a key name must not contain a colon")
+	}
 	if out.budget, err = money.ParseUSD(k.BudgetUSD); err != nil {
 		return out, fmt.Errorf("budget_usd: %w", err)
 	}
@@ -246,6 +259,9 @@ func HashKey(raw string) string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The deadline comes before the login, so that someone without a key cannot hold
+	// connections open. readBody lifts it, because an answer may take far longer.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
 	if r.URL.Path == "/healthz" {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -312,13 +328,21 @@ func (s *Server) upstream(path string) (base, apiKey string) {
 	return s.openai, s.openaiKey
 }
 
-func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID string, k key) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(time.Now().Add(60 * time.Second))
+// readBody reads the whole body and lifts the read deadline. On failure the deadline
+// stays, so the rest of a slow body cannot keep the connection open.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, path string) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	_ = rc.SetReadDeadline(time.Time{})
 	if err != nil {
 		s.fail(w, path, http.StatusRequestEntityTooLarge, "invalid_request_error", "the body is too large or unreadable")
+		return nil, false
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+	return body, true
+}
+
+func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID string, k key) {
+	body, ok := s.readBody(w, r, path)
+	if !ok {
 		return
 	}
 	call, err := meter.Inspect(body)
@@ -344,7 +368,7 @@ func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID
 		}
 	}
 
-	inputBound := (int64(len(body)) + s.bytesPerToken - 1) / s.bytesPerToken
+	inputBound := (int64(len(body))+s.bytesPerToken-1)/s.bytesPerToken + call.ExtraInput
 	hold := money.Add(money.Mul(max(rates.Input, rates.CacheWrite), inputBound), money.Mul(rates.Output, call.MaxOutput))
 	minute, ok := s.withinVelocity(k, hold)
 	if !ok {
@@ -442,10 +466,10 @@ func (s *Server) newUpstreamRequest(r *http.Request, url, apiKey string, body io
 	if err != nil {
 		return nil, err
 	}
-	req.Header = r.Header.Clone()
-	// Removing these, not filtering them, is what keeps the virtual key from leaking.
-	for _, name := range append([]string{"Authorization", "X-Api-Key", "X-Run-Id", "Cookie", "Accept-Encoding", "Forwarded", "X-Forwarded-For"}, hopByHop...) {
-		req.Header.Del(name)
+	for _, name := range forwarded {
+		if values := r.Header.Values(name); len(values) > 0 {
+			req.Header[name] = slices.Clone(values)
+		}
 	}
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -471,6 +495,11 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, path, base, apiKe
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if dial := (*net.OpError)(nil); errors.As(err, &dial) && dial.Op == "dial" {
+			slog.Error("the provider could not be reached; nothing was sent", "err", err)
+			s.fail(w, path, http.StatusBadGateway, "upstream_error", "the provider could not be reached, and nothing was charged")
+			return unbilled, 0
+		}
 		// The call may have reached the provider before failing, so the hold stands.
 		if !errors.Is(err, context.Canceled) {
 			slog.Error("upstream call failed", "err", err)
@@ -545,7 +574,11 @@ func (s *Server) forwardFree(w http.ResponseWriter, r *http.Request, path string
 		s.fail(w, path, http.StatusNotFound, "not_found", "no upstream is configured for this API")
 		return
 	}
-	req, err := s.newUpstreamRequest(r, base+path, apiKey, http.MaxBytesReader(w, r.Body, maxBody))
+	body, ok := s.readBody(w, r, path)
+	if !ok {
+		return
+	}
+	req, err := s.newUpstreamRequest(r, base+path, apiKey, bytes.NewReader(body))
 	if err != nil {
 		s.fail(w, path, http.StatusBadGateway, "upstream_error", "the upstream request could not be built")
 		return
