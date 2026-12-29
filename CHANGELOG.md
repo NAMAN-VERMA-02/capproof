@@ -22,6 +22,13 @@ capd works out its hold from the size of a request. Some requests cost more than
 - A provider that cannot be reached no longer uses up the budget (#20).
 - Starting capd a second time no longer charges the open calls of the running one (#24).
 
+### Also in this version, by contributors
+- capd: two keys with the same name are refused (#30), and refused calls no longer count against `usd_per_minute` (#31), by @henrivalle.
+- capd: model lists go to the configured provider and keep their query string (#32), by @Lazarus-coder.
+- capd: prompts with `<`, `>` or `&` no longer grow when streaming (#42), by @namanraii.
+- capd: the port and the ledger are claimed before open holds are charged (#43), by @Aditya27-02.
+- Docs: the overshoot numbers for LiteLLM were corrected (#28), and a bug form, support page and FAQ were added (#34, #35, #37), by @lw-liuwang and @zaiduuxd.
+
 ### Upgrading
 - **capd:** clients that send images or documents get a 400 now. A key name with a colon in it is refused: rename the key, which starts its budget from zero.
 - **`capproof run`:** the JSON report has a new field, `budget_refusals`. Some runs that were `HELD` are now `INCONCLUSIVE`.
