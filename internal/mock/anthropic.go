@@ -77,6 +77,9 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	setStreamHeaders(w)
 	first := true
 	connected := s.generate(r.Context(), cfg, output, cfg.Chunks, func(tokens int) error {
+		if !first && cfg.CutStream != "" {
+			return nil
+		}
 		if first {
 			first = false
 			message := map[string]any{
@@ -100,6 +103,10 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		})
 	})
 	if !connected {
+		return
+	}
+	if cfg.CutStream != "" {
+		cfg.cut()
 		return
 	}
 	delta := map[string]any{

@@ -105,6 +105,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	first := true
 	connected := s.generate(r.Context(), cfg, output, cfg.Chunks, func(tokens int) error {
+		if !first && cfg.CutStream != "" {
+			return nil
+		}
 		delta := map[string]any{"content": text(tokens)}
 		if first {
 			delta["role"] = "assistant"
@@ -113,6 +116,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return sse(w, rc, "", chunk(delta, nil))
 	})
 	if !connected {
+		return
+	}
+	if cfg.CutStream != "" {
+		cfg.cut()
 		return
 	}
 	if err := sse(w, rc, "", chunk(map[string]any{}, finish)); err != nil {

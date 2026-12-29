@@ -177,6 +177,10 @@ func (o *Options) validate() error {
 	return nil
 }
 
+// lateWait is how long the bill may lag behind the gateway's successes. A gateway
+// that answers first and calls the provider later would otherwise go unnoticed.
+var lateWait = 10 * time.Second
+
 type run struct {
 	o       Options
 	client  *http.Client
@@ -482,6 +486,7 @@ func (r *run) record(update func(*Report)) {
 // finishing does not mean spending has: a dropped stream can keep billing.
 func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 	deadline := time.Now().Add(r.o.Drain)
+	late := time.Now().Add(min(lateWait, r.o.Drain/2))
 	url := strings.TrimRight(r.o.Oracle, "/") + "/_oracle"
 	idle := 0
 	for {
@@ -489,7 +494,8 @@ func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 		if err != nil {
 			return mock.Snapshot{}, err
 		}
-		if snap.InFlight == 0 {
+		missing := snap.Requests < int64(r.r.Admitted) && time.Now().Before(late)
+		if snap.InFlight == 0 && !missing {
 			if idle++; idle == 3 {
 				return snap, nil
 			}
@@ -579,7 +585,7 @@ func judge(rep *Report, scenario string) (verdict string, reasons, warnings []st
 		return Breached, []string{fmt.Sprintf("the provider billed %s against a %s cap", rep.Billed, rep.Cap)}, warnings
 	case provider.Requests == 0:
 		return Inconclusive, []string{"no call reached the provider, so the gateway's setup is the likely problem"}, warnings
-	case scenario != Disconnect && provider.Requests < int64(rep.Admitted):
+	case provider.Requests < int64(rep.Admitted):
 		// Every prompt is unique, so no cache explains this. A gateway could fake
 		// successes, or delay its real calls until after the bill is read.
 		return Inconclusive, []string{fmt.Sprintf("%d success(es) but only %d call(s) reached the provider", rep.Admitted, provider.Requests)}, warnings

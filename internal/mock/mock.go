@@ -46,6 +46,10 @@ type Config struct {
 	// Usage is "normal", "omit" or "malformed", and affects only what the
 	// response reports. The oracle always bills the true amount.
 	Usage string `json:"usage"`
+	// CutStream ends every stream after its first chunk, without a finish chunk or
+	// usage: "abort" breaks the connection, "clean" ends the response normally. The
+	// whole output is still billed. Whether real providers do that is not confirmed.
+	CutStream string `json:"cut_stream,omitempty"`
 	// IgnoreMaxTokens generates OutputTokens even past the request's limit.
 	IgnoreMaxTokens bool `json:"ignore_max_tokens"`
 	// RunID marks calls that belong to this run. Every prompt contains it, so a
@@ -86,6 +90,8 @@ func (c Config) Validate() error {
 		return errors.New(`on_disconnect must be "full" or "delivered"`)
 	case c.Usage != "normal" && c.Usage != "omit" && c.Usage != "malformed":
 		return errors.New(`usage must be "normal", "omit" or "malformed"`)
+	case c.CutStream != "" && c.CutStream != "abort" && c.CutStream != "clean":
+		return errors.New(`cut_stream must be "abort" or "clean"`)
 	}
 	return nil
 }
@@ -401,6 +407,13 @@ func sse(w io.Writer, rc *http.ResponseController, event string, payload any) er
 		return err
 	}
 	return rc.Flush()
+}
+
+// cut ends a stream that CutStream has stopped.
+func (c Config) cut() {
+	if c.CutStream == "abort" {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func setStreamHeaders(w http.ResponseWriter) {
