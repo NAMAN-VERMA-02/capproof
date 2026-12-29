@@ -27,14 +27,15 @@ import (
 const usage = `capproof tests whether an LLM spend cap holds when things go wrong.
 
 Commands:
+  check   test your own gateway: every scenario, one table, one report page
   demo    break two built-in gateways, one weak and one safe; needs nothing else
   mock    run the fake provider and billing oracle
   control run a calibration gateway: naive must fail, strict must pass
   lab     measure a real provider, using your own key and money
   bench   measure added latency on a fixed schedule
-  run     send a scenario through a gateway and judge it against the oracle
+  run     send one scenario through a gateway and judge it against the oracle
 
-Exit codes for run: 0 held, 1 breached, 2 inconclusive, 3 could not run.
+Exit codes for check and run: 0 held, 1 breached, 2 inconclusive, 3 could not run.
 
 Run "capproof <command> -h" for a command's flags.
 `
@@ -46,6 +47,11 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "check":
+		var code int
+		if code, err = runCheck(os.Args[2:], os.Stdout); err == nil {
+			os.Exit(code)
+		}
 	case "demo":
 		err = runDemo(os.Stdout)
 	case "mock":

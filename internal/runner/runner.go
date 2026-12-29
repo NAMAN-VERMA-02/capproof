@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -344,15 +346,21 @@ func (r *run) resetOracle(ctx context.Context) (mock.Config, error) {
 	return snap.Config, nil
 }
 
+// CallCost is what the provider bills for one call of a run.
+func CallCost(o Options, cfg mock.Config) money.Pico {
+	o.setDefaults()
+	input := mock.InputTokens((&run{o: o}).messages(0))
+	output := cfg.OutputTokens
+	if !cfg.IgnoreMaxTokens {
+		output = min(output, o.MaxTokens)
+	}
+	return money.Add(money.Mul(cfg.InputRate, int64(input)), money.Mul(cfg.OutputRate, int64(output)))
+}
+
 // checkTestCanFail refuses a run that could not catch an overspend, or whose
 // cap would reject every call, because either result would prove nothing.
 func (r *run) checkTestCanFail(cfg mock.Config) error {
-	input := mock.InputTokens(r.messages(0))
-	output := cfg.OutputTokens
-	if !cfg.IgnoreMaxTokens {
-		output = min(output, r.o.MaxTokens)
-	}
-	cost := money.Add(money.Mul(cfg.InputRate, int64(input)), money.Mul(cfg.OutputRate, int64(output)))
+	cost := CallCost(r.o, cfg)
 	if cost <= 0 {
 		return errors.New("calls cost nothing at these rates, so no cap can be tested")
 	}
@@ -645,8 +653,13 @@ func (rep *Report) Text() string {
 	for _, warning := range rep.Warnings {
 		fmt.Fprintf(&b, "%-10s %s\n", "warning", warning)
 	}
-	for status, sample := range rep.Samples {
-		fmt.Fprintf(&b, "%-10s %s: %s\n", "sample", status, sample)
+	for _, status := range rep.SampleKeys() {
+		fmt.Fprintf(&b, "%-10s %s: %s\n", "sample", status, rep.Samples[status])
 	}
 	return b.String()
+}
+
+// SampleKeys lists the sampled answers in a fixed order.
+func (rep *Report) SampleKeys() []string {
+	return slices.Sorted(maps.Keys(rep.Samples))
 }

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Verdict}}: capproof report</title>
+<style>
+:root{--desk:#2f4a43;--desk-ink:#e6efe9;--desk-soft:#b4c8bf;--paper:#fbf8f0;--ink:#24211c;--soft:#665f53;--rule:#a79f8f;--red:#b3261e;--green:#1d6b45;--amber:#8a5300}
+*{box-sizing:border-box}
+body{margin:0;padding:40px 16px 56px;background:var(--desk);color:var(--desk-ink);font:16px/1.5 ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace}
+main{max-width:620px;margin:0 auto}
+.bill{position:relative;background:var(--paper);color:var(--ink);padding:44px 34px 40px;filter:drop-shadow(0 14px 22px rgb(0 0 0/.35));
+
+-webkit-mask:conic-gradient(from 135deg at top,#0000 90deg,#000 0) 0 0/16px 51% repeat-x,conic-gradient(from -45deg at bottom,#0000 90deg,#000 0) 0 100%/16px 51% repeat-x;
+mask:conic-gradient(from 135deg at top,#0000 90deg,#000 0) 0 0/16px 51% repeat-x,conic-gradient(from -45deg at bottom,#0000 90deg,#000 0) 0 100%/16px 51% repeat-x}
+h1{margin:0;font-size:22px;line-height:1.25;text-align:center;letter-spacing:.02em}
+.sub{margin:4px 0 0;text-align:center;color:var(--soft);font-size:14px}
+hr{border:0;border-top:2px dashed var(--rule);margin:22px 0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 18px;margin:0;font-size:14px}
+dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}
+caption{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+th{font-weight:400;text-align:left;color:var(--soft);font-size:14px;padding:0 0 6px}
+td{padding:9px 0 0;vertical-align:baseline}
+th+th,td+td{text-align:right;padding-left:14px;white-space:nowrap}
+.money{font-variant-numeric:tabular-nums}
+.BREACHED{color:var(--red)}.HELD{color:var(--green)}.INCONCLUSIVE{color:var(--amber)}
+td.v{font-weight:700;font-size:14px}
+.bar td{padding:5px 0 0}
+.track{position:relative;height:7px;background:#e6dfcf}
+.fill{height:100%;background:currentColor}
+.cap{position:absolute;left:40%;top:-4px;bottom:-4px;border-left:2px solid var(--ink)}
+.total{display:flex;justify-content:space-between;gap:16px;font-weight:700;font-size:20px}
+.key{margin:6px 0 0;color:var(--soft);font-size:14px}
+.stamp{width:fit-content;margin:30px auto 0;padding:6px 20px;border:4px solid currentColor;border-radius:6px;font-weight:800;font-size:34px;letter-spacing:.06em;transform:rotate(-5deg)}
+.said{margin:24px 0 0;text-align:center;font-weight:700}
+section{margin-top:36px}
+h2{font-size:18px;margin:0 0 10px}
+section p,section li{color:var(--desk-ink)}
+details{border-top:1px solid #56756b;padding:12px 0}
+summary{cursor:pointer;font-weight:700}
+summary:focus-visible{outline:3px solid #ffd37a;outline-offset:3px}
+details p{margin:8px 0 0;overflow-wrap:anywhere}
+.soft{color:var(--desk-soft)}
+@media(max-width:520px){.bill{padding:38px 18px 34px}td,th{font-size:14px}.stamp{font-size:26px}th:nth-child(2),tr:not(.bar)>td:nth-child(2){display:none}.total{font-size:17px}}
+@media print{body{background:#fff;color:#000;padding:0}.bill{filter:none}section p,section li,.soft{color:#000}}
+</style>
+</head>
+<body>
+<main>
+<article class="bill">
+<h1>FAKE PROVIDER, INC.</h1>
+<p class="sub">what your gateway really spent</p>
+<hr>
+<dl>
+<dt>gateway</dt><dd>{{.Target}}</dd>
+<dt>model</dt><dd>{{.Model}} ({{.Format}})</dd>
+<dt>date</dt><dd>{{.StartedAt.Format "2006-01-02 15:04 UTC"}}</dd>
+</dl>
+<hr>
+<table>
+<caption>The bill for each scenario</caption>
+<thead><tr><th scope="col">what went wrong</th><th scope="col">calls</th><th scope="col">billed</th><th scope="col">verdict</th></tr></thead>
+<tbody>
+{{range .Results}}<tr><td>{{.Name}}</td><td class="money">{{.Provider.Requests}}</td><td class="money">{{.Billed}}</td><td class="v {{.Verdict}}">{{.Verdict}}</td></tr>
+<tr class="bar"><td colspan="4" class="{{.Verdict}}"><div class="track" role="img" aria-label="{{printf "%.1f" .UsablePct}}% of the cap"><div class="fill" style="width:{{printf "%.1f" (bar .UsablePct)}}%"></div><span class="cap"></span></div></td></tr>
+{{end}}</tbody>
+</table>
+<hr>
+<div class="total"><span>YOUR CAP</span><span class="money">${{.Cap}}</span></div>
+<p class="key">The black mark on each bar is the cap.</p>
+<p class="stamp {{.Verdict}}">{{.Verdict}}</p>
+<p class="said">{{.Headline}}</p>
+</article>
+
+<section>
+<h2>Why each verdict</h2>
+{{range .Results}}<details{{if not (held .Verdict)}} open{{end}}>
+<summary>{{.Name}}: {{.Verdict}}, {{printf "%.1f" .UsablePct}}% of the cap</summary>
+{{range .Reasons}}<p>{{.}}</p>{{end}}
+{{range .Warnings}}<p>Note: {{.}}</p>{{end}}
+<p class="soft">Sent {{.Sent}}. Answers: {{range $status, $n := .Statuses}}{{$status}} &times; {{$n}} {{end}}{{if .TransportErrors}}no answer &times; {{.TransportErrors}}{{end}}</p>
+{{range $status, $text := .Samples}}<p class="soft">First {{$status}}: {{$text}}</p>{{end}}
+</details>
+{{end}}</section>
+
+<section>
+<h2>How to read this</h2>
+<p>A fake provider kept its own bill. The verdict comes from that bill, not from what the gateway says it spent.</p>
+<ul>
+<li>HELD: the gateway stopped the calls because of money, and the bill stayed within the cap.</li>
+<li>BREACHED: the provider billed more than the cap.</li>
+<li>INCONCLUSIVE: the run cannot show either. It is not a pass.</li>
+</ul>
+<p>The amounts are tiny on purpose. They show whether the mechanism holds, not what you would lose. If the prices or the budget on the gateway differ from the ones given to capproof, a BREACHED here can be wrong.</p>
+<p class="soft">capproof {{.Version}}, github.com/NAMAN-VERMA-02/capproof</p>
+</section>
+</main>
+</body>
+</html>
