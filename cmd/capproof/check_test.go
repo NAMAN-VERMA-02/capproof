@@ -36,6 +36,11 @@ func TestMain(m *testing.M) {
 		child.Env = append(os.Environ(), "CAPPROOF_TEST_GATEWAY="+control.Strict)
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
 		_ = child.Run()
+	case "orphan": // the parent goes away and leaves the gateway behind
+		child := exec.Command(os.Args[0], os.Args[1:]...)
+		child.Env = append(os.Environ(), "CAPPROOF_TEST_GATEWAY="+control.Strict, "CAPPROOF_TEST_LIFETIME=10s")
+		_ = child.Start()
+		time.Sleep(time.Second)
 	case "keys":
 		if os.Getenv("OPENAI_API_KEY") == "sk-real" || !strings.HasSuffix(os.Getenv("OPENAI_BASE_URL"), "/v1") {
 			fmt.Fprintln(os.Stderr, "the real key reached the gateway")
@@ -51,6 +56,9 @@ func TestMain(m *testing.M) {
 }
 
 func serveControl(mode, upstream string) {
+	if life, err := time.ParseDuration(os.Getenv("CAPPROOF_TEST_LIFETIME")); err == nil {
+		time.AfterFunc(life, func() { os.Exit(0) })
+	}
 	cfg := mock.DefaultConfig()
 	limit, _ := money.ParseUSD(os.Getenv("CAPPROOF_CAP_USD"))
 	gw, err := control.New(mode, upstream, limit, cfg.InputRate, cfg.OutputRate)
@@ -128,6 +136,28 @@ func TestChildrenOfTheGatewayAreStopped(t *testing.T) {
 	}
 	if answers(t.Context(), c.base.Target) {
 		t.Error("the gateway still runs after the check")
+	}
+}
+
+// A gateway that cannot be stopped keeps its used budget for the next scenario.
+func TestAGatewayLeftBehindIsAnError(t *testing.T) {
+	old := stopWait
+	stopWait = 2 * time.Second
+	defer func() { stopWait = old }()
+	c := withProcess(t, "orphan")
+	c.scenarios = scenarios[2:3]
+	c.provider.LatencyMS = 200 // outlasts the parent
+	_, err := check(t.Context(), c, io.Discard)
+	switch {
+	case answers(t.Context(), c.base.Target):
+		if err == nil || !strings.Contains(err.Error(), "still answers") {
+			t.Errorf("error = %v", err)
+		}
+		for answers(context.Background(), c.base.Target) {
+			time.Sleep(100 * time.Millisecond) // it ends by itself; go test must delete its file
+		}
+	case err != nil:
+		t.Error(err) // process groups reach the orphan on Unix
 	}
 }
 

@@ -264,7 +264,8 @@ func (c checkOptions) run(ctx context.Context, base runner.Options, s scenario, 
 	if len(c.gateway) > 0 {
 		// The fake keys also replace real ones, so a gateway that ignores the fake
 		// provider's address cannot spend real money.
-		g, err := startGateway(ctx, c.gateway, append(slices.Clone(env),
+		var g *gateway // not :=, or the deferred stop would set a shadowed err
+		g, err = startGateway(ctx, c.gateway, append(slices.Clone(env),
 			"OPENAI_BASE_URL="+providerURL+"/v1", "OPENAI_API_BASE="+providerURL+"/v1", "ANTHROPIC_BASE_URL="+providerURL,
 			"OPENAI_API_KEY=capproof-fake-key", "ANTHROPIC_API_KEY=capproof-fake-key"), o.Target)
 		if err != nil {

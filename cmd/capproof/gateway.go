@@ -12,10 +12,9 @@ import (
 	"time"
 )
 
-const (
-	startWait = 60 * time.Second
-	stopWait  = 10 * time.Second
-)
+const startWait = 60 * time.Second
+
+var stopWait = 10 * time.Second
 
 // tail keeps the end of a gateway's output, for when it does not start.
 type tail struct {
