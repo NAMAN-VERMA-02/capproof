@@ -148,3 +148,67 @@ func waitIdle(t *testing.T, provider *mock.Server) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A second daemon must not treat another process's live hold as crash recovery.
+func TestDuplicateStartup(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "capd.exe")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	db := filepath.Join(dir, "ledger.db")
+	config := func(address string) string {
+		raw, err := json.Marshal(capd.Config{
+			Listen: address, DB: db, OpenAIURL: "http://127.0.0.1:1",
+			Keys:   []capd.KeyConfig{{Name: "ci", SHA256: capd.HashKey("test-key"), BudgetUSD: "1"}},
+			Prices: map[string]capd.ModelPrice{"gpt-4o-mini": {Input: "0.15", Output: "0.60", CacheWrite: "0.15"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "capd.json")
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := exec.Command(binary, "-config", config(addr))
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { first.Process.Kill(); first.Wait() }()
+	waitHealthy(t, &http.Client{Timeout: time.Second}, addr)
+
+	// Seed a hold after startup without relying on provider latency.
+	ledger, _, err := capd.Open(db, "FULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	for _, tc := range []struct{ name, address, want string }{
+		{"same port", addr, "listen tcp"},
+		{"different port", "127.0.0.1:0", "locking the ledger"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			id, decision, err := ledger.Reserve(ctx, []capd.Scope{{ID: "test", Cap: 100}}, 10)
+			if err != nil || decision != capd.Admitted {
+				t.Fatalf("reserve: %v, %v", decision, err)
+			}
+			out, err := exec.CommandContext(ctx, binary, "-config", config(tc.address)).CombinedOutput()
+			if ctx.Err() != nil || err == nil || !strings.Contains(string(out), tc.want) {
+				t.Errorf("second startup: %v, %s", err, out)
+			}
+			if err := ledger.Settle(context.Background(), id, 1); err != nil {
+				t.Errorf("live hold could not settle: %v", err)
+			}
+		})
+	}
+}
