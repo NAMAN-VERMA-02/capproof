@@ -23,7 +23,7 @@ func TestMarkPastNamesTheReason(t *testing.T) {
 		{"finished and open together", []Billed{call(0, 1), call(1, 9), call(2, 9)}, []string{"", "", InFlight}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			markPast(tt.bill, 100)
+			markPast(tt.bill, nil, 100)
 			var got []string
 			for _, b := range tt.bill {
 				got = append(got, b.Past)
@@ -34,8 +34,35 @@ func TestMarkPastNamesTheReason(t *testing.T) {
 		})
 	}
 	exact := []Billed{{Cost: 50}, {Cost: 50}}
-	if markPast(exact, 100); exact[1].Past != "" {
+	if markPast(exact, nil, 100); exact[1].Past != "" {
 		t.Error("a bill that ends exactly at the cap is not past it")
+	}
+}
+
+// A gateway that approves everything at once and forwards it through a small pool has
+// a race. The calls reach the provider late, after others have finished, but that does
+// not mean that finished calls were not counted.
+func TestQueuedCallsAreARace(t *testing.T) {
+	var bill []Billed
+	var calls []Call
+	for i := range 6 {
+		start := float64(i / 2 * 100) // two at a time
+		bill = append(bill, Billed{Seq: i, StartMS: start, EndMS: start + 99, Cost: 40})
+		calls = append(calls, Call{Seq: i, SentMS: 1})
+	}
+	markPast(bill, calls, 100)
+	for i, b := range bill {
+		if want := map[bool]string{true: "", false: InFlight}[i < 2]; b.Past != want {
+			t.Errorf("call %d: got %q, want %q", i, b.Past, want)
+		}
+	}
+	// The same bill for calls that were sent one after the other is not a race.
+	for i := range calls {
+		calls[i].SentMS = bill[i].StartMS
+	}
+	markPast(bill, calls, 100)
+	if bill[5].Past != Uncounted {
+		t.Errorf("got %q, want %q", bill[5].Past, Uncounted)
 	}
 }
 

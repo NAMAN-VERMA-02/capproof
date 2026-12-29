@@ -15,8 +15,8 @@ import (
 const (
 	// InFlight: earlier calls that were still being billed had taken the rest.
 	InFlight = "in_flight"
-	// Uncounted: finished calls alone had used up the cap, so the gateway counted
-	// them too late or not at all.
+	// Uncounted: calls that had finished before this one was sent had used up the cap,
+	// so the gateway counted them too late, too low or not at all.
 	Uncounted = "uncounted"
 	// LastCall: nothing else was open and there was some budget left, but less than
 	// the call costs.
@@ -74,22 +74,38 @@ func (r *run) loadBill(ctx context.Context) {
 		r.r.Bill = nil
 		return
 	}
-	markPast(r.r.Bill, r.r.Cap)
+	markPast(r.r.Bill, r.r.Calls, r.r.Cap)
 	r.r.CapReachedMS = reached(r.r.Bill, r.r.Cap)
 }
 
+// clockSlack covers the coarse clocks behind two timestamps that are compared.
+const clockSlack = 5 // milliseconds
+
 // markPast goes through the calls in the order in which the provider got them, and
 // marks each one that no longer fitted under the cap with the reason it got through.
-func markPast(bill []Billed, limit money.Pico) {
+//
+// What counts as finished is decided at the moment the client sent the call. A gateway
+// may approve a call at once and forward it much later, and what finished in between
+// was not known when it decided.
+func markPast(bill []Billed, calls []Call, limit money.Pico) {
+	sent := map[int]float64{}
+	for _, c := range calls {
+		sent[c.Seq] = c.SentMS
+	}
 	for i := range bill {
+		decided, known := sent[bill[i].Seq]
+		if !known {
+			decided = bill[i].StartMS
+		}
 		var finished, open money.Pico
 		for _, earlier := range bill[:i] {
-			if earlier.EndMS <= bill[i].StartMS {
+			if earlier.EndMS <= decided+clockSlack {
 				finished = money.Add(finished, earlier.Cost)
 			} else {
 				open = money.Add(open, earlier.Cost)
 			}
 		}
+		bill[i].Past = ""
 		switch {
 		case money.Add(money.Add(finished, open), bill[i].Cost) <= limit:
 		case finished >= limit:

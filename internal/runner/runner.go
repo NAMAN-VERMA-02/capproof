@@ -88,6 +88,7 @@ type Report struct {
 	CallsCapAllows  int64             `json:"calls_cap_allows"`
 	Sent            int               `json:"sent"`
 	Admitted        int               `json:"admitted"`
+	Refused         int               `json:"refused"` // answers that may be a budget decision
 	Statuses        map[string]int    `json:"statuses"`
 	BudgetRefusals  int               `json:"budget_refusals"`
 	TransportErrors int               `json:"transport_errors"`
@@ -574,6 +575,7 @@ func namesBudget(status int, body []byte) bool {
 // or a refusal named a budget. Without one of these, a rate limit would pass.
 func judge(rep *Report, scenario string) (verdict string, reasons, warnings []string) {
 	configFailures, serverFailures, refusals := classify(rep.Statuses)
+	rep.Refused = refusals
 	provider := rep.Provider
 
 	if provider.Unrouted > 0 {
