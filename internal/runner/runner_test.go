@@ -109,6 +109,8 @@ func TestNamesBudget(t *testing.T) {
 		{402, "", true},
 		{429, "Rate limit: 6 requests per minute", false},
 		{429, "request quota exceeded", false},
+		{429, "Too many requests: this key is suspended for 60 seconds", false},
+		{429, "max_spend reached", true},
 		{500, "budget service crashed", false},
 	} {
 		if got := namesBudget(tt.status, []byte(tt.body)); got != tt.want {

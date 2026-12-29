@@ -528,10 +528,11 @@ func (r *run) readOracle(ctx context.Context, url string) (mock.Snapshot, error)
 	return snap, nil
 }
 
-var budgetWords = regexp.MustCompile(`(?i)budget|spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)
+var budgetWords = regexp.MustCompile(`(?i)budget|(?:^|[^u])spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)
 
 // namesBudget reports whether a refusal says that money was the reason. A plain
 // "quota" does not count, because request quotas use the same word.
+// Neither does "suspended", which contains "spend".
 func namesBudget(status int, body []byte) bool {
 	return status >= 400 && status < 500 && (status == http.StatusPaymentRequired || budgetWords.Match(body))
 }
