@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -48,6 +49,20 @@ func run(path string) error {
 	if cfg.Synchronous == "" {
 		cfg.Synchronous = "FULL"
 	}
+	// Recovery charges every outstanding hold. Establish exclusive ownership first.
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	file, err := os.OpenFile(cfg.DB, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return fmt.Errorf("opening the ledger: %w", err)
+	}
+	defer file.Close()
+	if err := lockLedger(file); err != nil {
+		return fmt.Errorf("locking the ledger (is another capd running?): %w", err)
+	}
 	ledger, recovered, err := capd.Open(cfg.DB, cfg.Synchronous)
 	if err != nil {
 		return fmt.Errorf("opening the ledger: %w", err)
@@ -69,8 +84,8 @@ func run(path string) error {
 		// No WriteTimeout: it would cut off long streamed responses mid-stream; each upstream call has its own timeout.
 	}
 	failed := make(chan error, 1)
-	go func() { failed <- srv.ListenAndServe() }()
-	slog.Info("capd listening", "addr", cfg.Listen)
+	go func() { failed <- srv.Serve(listener) }()
+	slog.Info("capd listening", "addr", listener.Addr().String())
 	select {
 	case err := <-failed:
 		if !errors.Is(err, http.ErrServerClosed) {
