@@ -420,7 +420,13 @@ func requestUsage(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
-	return json.Marshal(fields)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fields); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 type relayOutcome int
