@@ -327,7 +327,7 @@ func TestCheckCommand(t *testing.T) {
 
 // The page shows text from a gateway that may be hostile.
 func TestReportPageEscapesTheGateway(t *testing.T) {
-	const attack = `<script>alert(1)</script>`
+	const attack = `</script><script>alert(1)</script>`
 	rep := &checkReport{Target: "http://x/" + attack, Model: attack, Verdict: runner.Inconclusive, Cap: "1", Results: []result{{
 		ID: "burst", Name: "30 calls at once",
 		Report: &runner.Report{Verdict: runner.Inconclusive, Reasons: []string{attack}, Warnings: []string{attack}, Samples: map[string]string{attack: attack}, Statuses: map[string]int{attack: 1}},
@@ -340,7 +340,10 @@ func TestReportPageEscapesTheGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(page), "<script") {
+	if own := strings.Count(reportPage, "<script"); own == 0 || strings.Count(string(page), "<script") != own || strings.Contains(string(page), attack) {
 		t.Error("the gateway's markup reached the page")
+	}
+	if strings.Count(string(page), "</script") != strings.Count(reportPage, "</script") {
+		t.Error("the gateway's text can end the data block")
 	}
 }

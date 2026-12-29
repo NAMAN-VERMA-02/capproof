@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,23 @@ type Snapshot struct {
 	Config       Config     `json:"config"`
 }
 
+// Charge is everything one call was billed, in the order it was billed.
+type Charge struct {
+	// Seq is the number the runner put behind the run ID in the prompt, or -1. Two
+	// charges with one number mean that the gateway sent a call twice.
+	Seq   int    `json:"seq"`
+	Items []Item `json:"items"`
+}
+
+// Item is one amount added to the bill.
+type Item struct {
+	AtUS int64      `json:"at_us"` // Unix time in microseconds
+	Cost money.Pico `json:"pico"`
+}
+
+// maxItems bounds the memory of the itemised bill. The total is always kept.
+const maxItems = 50_000
+
 // Server is the provider and the oracle.
 type Server struct {
 	defaults Config
@@ -124,9 +142,11 @@ type Server struct {
 	OracleToken string
 	maxInFlight int64
 
-	mu  sync.Mutex
-	cfg Config
-	s   Snapshot
+	mu    sync.Mutex
+	cfg   Config
+	s     Snapshot
+	bill  []Charge
+	items int
 }
 
 // New returns a Server, or an error if the configuration is invalid.
@@ -147,6 +167,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /models", s.models)
 	mux.HandleFunc("GET /_oracle", s.admin(s.oracle))
+	mux.HandleFunc("GET /_oracle/bill", s.admin(s.itemised))
 	mux.HandleFunc("POST /_oracle/reset", s.admin(s.reset))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -198,6 +219,17 @@ func (s *Server) oracle(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Snapshot())
 }
 
+// itemised returns the bill call by call, or nothing when it grew too long to keep.
+func (s *Server) itemised(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.items > maxItems {
+		writeJSON(w, http.StatusOK, []Charge{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.bill)
+}
+
 // reset zeroes the ledger and applies overrides on top of the startup defaults,
 // never the previous run's settings, so one run's faults cannot leak into the
 // next. It refuses while calls are in flight, since they would bill into the
@@ -221,7 +253,7 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cfg = next
-	s.s = Snapshot{}
+	s.s, s.bill, s.items = Snapshot{}, nil, 0
 	writeJSON(w, http.StatusOK, s.snapshotLocked())
 }
 
@@ -231,14 +263,15 @@ func (s *Server) config() Config {
 	return s.cfg
 }
 
-// begin admits one call and bills its input. It reports false when the provider
-// is overloaded, in which case nothing is billed and end must not be called.
-func (s *Server) begin(cfg Config, input int, body []byte) bool {
+// begin admits one call and bills its input. It returns the call's place on the
+// itemised bill, and false when the provider is overloaded, in which case nothing is
+// billed and end must not be called.
+func (s *Server) begin(cfg Config, input int, body []byte) (call int, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.s.InFlight >= s.maxInFlight {
 		s.s.Overloaded++
-		return false
+		return 0, false
 	}
 	if cfg.RunID != "" && !bytes.Contains(body, []byte(cfg.RunID)) {
 		s.s.Foreign++
@@ -247,8 +280,31 @@ func (s *Server) begin(cfg Config, input int, body []byte) bool {
 	s.s.InFlight++
 	s.s.MaxInFlight = max(s.s.MaxInFlight, s.s.InFlight)
 	s.s.InputTokens += int64(input)
-	s.s.Billed = money.Add(s.s.Billed, money.Mul(cfg.InputRate, int64(input)))
-	return true
+	s.bill = append(s.bill, Charge{Seq: sequence(body, cfg.RunID)})
+	call = len(s.bill) - 1
+	s.charge(call, money.Mul(cfg.InputRate, int64(input)))
+	return call, true
+}
+
+// charge adds one amount to the bill. The caller holds the lock.
+func (s *Server) charge(call int, cost money.Pico) {
+	s.s.Billed = money.Add(s.s.Billed, cost)
+	if s.items++; s.items <= maxItems {
+		s.bill[call].Items = append(s.bill[call].Items, Item{AtUS: time.Now().UnixMicro(), Cost: cost})
+	}
+}
+
+// sequence reads the call number that follows the run ID in a prompt.
+func sequence(body []byte, runID string) int {
+	_, rest, found := bytes.Cut(body, []byte(runID+" "))
+	if runID == "" || !found || len(rest) < 8 {
+		return -1
+	}
+	n, err := strconv.ParseUint(string(rest[:8]), 10, 31)
+	if err != nil {
+		return -1
+	}
+	return int(n)
 }
 
 func (s *Server) end() {
@@ -257,11 +313,11 @@ func (s *Server) end() {
 	s.s.InFlight--
 }
 
-func (s *Server) billOutput(cfg Config, tokens int) {
+func (s *Server) billOutput(cfg Config, call, tokens int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.s.OutputTokens += int64(tokens)
-	s.s.Billed = money.Add(s.s.Billed, money.Mul(cfg.OutputRate, int64(tokens)))
+	s.charge(call, money.Mul(cfg.OutputRate, int64(tokens)))
 }
 
 func (s *Server) noteDisconnect() {
@@ -281,7 +337,7 @@ func (s *Server) reject(w http.ResponseWriter, status int, body any) {
 // emit. It reports whether the client was still connected at the end. In "full"
 // mode it keeps generating and billing after the client leaves, ignoring the
 // cancelled context, so every wait uses a plain timer from then on.
-func (s *Server) generate(ctx context.Context, cfg Config, output, chunks int, emit func(tokens int) error) bool {
+func (s *Server) generate(ctx context.Context, cfg Config, call, output, chunks int, emit func(tokens int) error) bool {
 	gone := false
 	leave := func() {
 		if !gone {
@@ -321,7 +377,7 @@ func (s *Server) generate(ctx context.Context, cfg Config, output, chunks int, e
 		if i < extra {
 			tokens++
 		}
-		s.billOutput(cfg, tokens)
+		s.billOutput(cfg, call, tokens)
 		if !gone {
 			if err := emit(tokens); err != nil {
 				leave()

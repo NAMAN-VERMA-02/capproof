@@ -96,6 +96,10 @@ type Report struct {
 	Provider        mock.Snapshot     `json:"provider"`
 	StartedAt       time.Time         `json:"started_at"`
 	DurationMS      int64             `json:"duration_ms"`
+	Concurrency     int               `json:"concurrency"`
+	CapReachedMS    *float64          `json:"cap_reached_ms,omitempty"`
+	Calls           []Call            `json:"calls,omitempty"`
+	Bill            []Billed          `json:"bill,omitempty"`
 }
 
 func (o *Options) setDefaults() {
@@ -232,7 +236,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		headers: buildHeaders(o),
 		r: &Report{
 			Scenario: o.Scenario, Target: o.Target, Format: o.Format, Model: o.Model, Stream: o.Stream,
-			RunID: o.RunID, Cap: o.Cap, CapUSD: o.Cap.USD(),
+			RunID: o.RunID, Concurrency: o.Concurrency, Cap: o.Cap, CapUSD: o.Cap.USD(),
 			Statuses: map[string]int{}, Samples: map[string]string{},
 			StartedAt: time.Now().UTC(),
 		},
@@ -276,6 +280,8 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	rep.UsablePct = snap.Billed.USD() / o.Cap.USD() * 100
 	rep.DurationMS = time.Since(rep.StartedAt).Milliseconds()
 	rep.Verdict, rep.Reasons, rep.Warnings = judge(rep, o.Scenario)
+	r.finish()
+	r.loadBill(ctx)
 	return rep, nil
 }
 
@@ -319,7 +325,7 @@ func (r *run) resetOracle(ctx context.Context) (mock.Config, error) {
 	if err != nil {
 		return mock.Config{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.o.Oracle, "/")+"/_oracle/reset", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, oracleURL(r.o.Oracle, "/_oracle/reset"), bytes.NewReader(payload))
 	if err != nil {
 		return mock.Config{}, err
 	}
@@ -418,6 +424,14 @@ func (r *run) wave(ctx context.Context, from, count, concurrency int) {
 func (r *run) call(ctx context.Context, seq int) {
 	ctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
+	since := func() float64 { return float64(time.Since(r.r.StartedAt).Microseconds()) / 1000 }
+	sent, status := since(), ""
+	defer func() {
+		end := since()
+		r.record(func(rep *Report) {
+			rep.Calls = append(rep.Calls, Call{Seq: seq, SentMS: sent, EndMS: end, Status: status})
+		})
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url, bytes.NewReader(r.body(seq)))
 	if err != nil {
 		r.record(func(rep *Report) { rep.Sent++; rep.TransportErrors++; rep.Samples["transport"] = r.clean(err.Error()) })
@@ -431,7 +445,7 @@ func (r *run) call(ctx context.Context, seq int) {
 		return
 	}
 	defer resp.Body.Close()
-	status := strconv.Itoa(resp.StatusCode)
+	status = strconv.Itoa(resp.StatusCode)
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		sample, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
@@ -495,10 +509,9 @@ func (r *run) record(update func(*Report)) {
 func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 	deadline := time.Now().Add(r.o.Drain)
 	late := time.Now().Add(min(lateWait, r.o.Drain/2))
-	url := strings.TrimRight(r.o.Oracle, "/") + "/_oracle"
 	idle := 0
 	for {
-		snap, err := r.readOracle(ctx, url)
+		snap, err := r.readOracle(ctx)
 		if err != nil {
 			return mock.Snapshot{}, err
 		}
@@ -521,25 +534,28 @@ func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 	}
 }
 
-func (r *run) readOracle(ctx context.Context, url string) (mock.Snapshot, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (r *run) readOracle(ctx context.Context) (snap mock.Snapshot, err error) {
+	return snap, r.getOracle(ctx, "/_oracle", 1<<20, &snap)
+}
+
+func (r *run) getOracle(ctx context.Context, path string, limit int64, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oracleURL(r.o.Oracle, path), nil)
 	if err != nil {
-		return mock.Snapshot{}, err
+		return err
 	}
 	req.Header.Set(mock.TokenHeader, r.o.OracleToken)
 	resp, err := r.oracle.Do(req)
 	if err != nil {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: %w", err)
+		return fmt.Errorf("reading oracle: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: status %d", resp.StatusCode)
+		return fmt.Errorf("reading oracle: status %d", resp.StatusCode)
 	}
-	var snap mock.Snapshot
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&snap); err != nil {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(into); err != nil {
+		return fmt.Errorf("reading oracle: %w", err)
 	}
-	return snap, nil
+	return nil
 }
 
 var budgetWords = regexp.MustCompile(`(?i)budget|(?:^|[^u])spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)

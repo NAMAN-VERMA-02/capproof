@@ -3,28 +3,42 @@ package main
 import (
 	_ "embed"
 	"html/template"
+	"io"
 	"os"
-
-	"github.com/NAMAN-VERMA-02/capproof/internal/runner"
 )
 
-//go:embed report.html
-var reportPage string
+// The page is one file without outside resources, so it can be mailed or kept as a
+// build artifact.
+var (
+	//go:embed report.html
+	reportPage string
+	//go:embed report.css
+	reportCSS string
+	//go:embed report.js
+	reportJS string
+)
 
-// html/template escapes everything, which matters here: the page shows text that an
-// untrusted gateway wrote.
-var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap{
-	"held": func(verdict string) bool { return verdict == runner.Held },
-	// bar is the bill as a share of the drawn width, where the cap sits at 40%.
-	"bar": func(pct float64) float64 { return min(pct*0.4, 100) },
-}).Parse(reportPage))
+// renderPage escapes all text through html/template, which matters here: the page shows
+// text that an untrusted gateway wrote. Only our own style and script pass as they are.
+func renderPage(w io.Writer, page, css, js string, v *view) error {
+	t, err := template.New("report").Parse(page)
+	if err != nil {
+		return err
+	}
+	return t.Execute(w, struct {
+		*view
+		Data *view
+		CSS  template.CSS
+		JS   template.JS
+	}{v, v, template.CSS(css), template.JS(js)})
+}
 
 func writeHTML(path string, rep *checkReport) error {
 	file, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := reportTemplate.Execute(file, rep); err != nil {
+	if err := renderPage(file, reportPage, reportCSS, reportJS, newView(rep)); err != nil {
 		file.Close()
 		return err
 	}

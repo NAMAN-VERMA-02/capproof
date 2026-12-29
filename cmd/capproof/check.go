@@ -64,6 +64,8 @@ type checkReport struct {
 	Cap       string    `json:"cap_usd"`
 	Verdict   string    `json:"verdict"`
 	Results   []result  `json:"results"`
+
+	old *checkReport // the run to compare with, or nil
 }
 
 type checkOptions struct {
@@ -85,6 +87,9 @@ Every scenario needs an unused budget. Choose one:
   -- ./my-gateway -port 8080    capproof starts the gateway again for each scenario
   -key-cmd "./new-key.sh"       a command that prints a new key with a fresh budget
   -only burst                   run a single scenario
+
+To see what a fix changed, save a run with -json old.json and add -compare old.json to
+the next one.
 
 The gateway command gets the fake provider in OPENAI_BASE_URL, ANTHROPIC_BASE_URL and
 CAPPROOF_PROVIDER_URL, fake provider keys, and the budget in CAPPROOF_CAP_USD.
@@ -114,6 +119,7 @@ func runCheck(args []string, w io.Writer) (code int, err error) {
 	fs.DurationVar(&c.base.Settle, "settle", 5*time.Second, "wait before the late calls of a burst; longer than the gateway's spend-write interval")
 	htmlOut := fs.String("html", "capproof-report.html", "write the report page to this file; empty for none")
 	jsonOut := fs.String("json", "", "also write the full results to this file")
+	compare := fs.String("compare", "", "show what changed since an earlier run: a file that -json wrote")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -136,12 +142,20 @@ func runCheck(args []string, w io.Writer) (code int, err error) {
 		return 0, err
 	}
 
+	var old *checkReport
+	if *compare != "" { // before the tests, which take minutes
+		if old, err = earlierRun(*compare); err != nil {
+			return 0, fmt.Errorf("-compare: %w", err)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	rep, err := check(ctx, c, w)
 	if err != nil {
 		return 0, err
 	}
+	rep.old = old
 	fmt.Fprint(w, rep.summary())
 	if *htmlOut != "" {
 		if err := writeHTML(*htmlOut, rep); err != nil {
@@ -337,16 +351,29 @@ func (rep *checkReport) Headline() string {
 	switch rep.Verdict {
 	case runner.Breached:
 		worst := rep.worst()
-		return fmt.Sprintf("The cap broke in %d of %d. Worst: %s billed on a %s cap (%s).", rep.count(runner.Breached), total, worst.Billed, worst.Cap, worst.Name)
+		return fmt.Sprintf("The cap broke in %d of %d tests. Worst: %s billed on a %s cap (%s).", rep.count(runner.Breached), total, worst.Billed, worst.Cap, worst.Name)
 	case runner.Inconclusive:
-		return fmt.Sprintf("No breach, but %d of %d could not be judged, so this is not a pass.", rep.count(runner.Inconclusive), total)
+		return fmt.Sprintf("No breach, but %d of %d tests could not be judged, so this is not a pass.", rep.count(runner.Inconclusive), total)
 	}
-	return fmt.Sprintf("The cap held in all %d.", total)
+	if total == 1 {
+		return "The cap held in the one test that ran."
+	}
+	return fmt.Sprintf("The cap held in all %d tests.", total)
 }
 
 func (rep *checkReport) summary() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s\n", rep.Headline())
+	if rep.old != nil {
+		fmt.Fprintf(&b, "\n%s", rep.changes())
+	}
+	for i, c := range causes(rep.Results) {
+		if i == 0 {
+			fmt.Fprint(&b, "\nWhy calls got past the cap, and what to change. The worst case of a call is its input plus max_tokens.\n")
+		}
+		fix, _, _ := strings.Cut(c.Fix, ". ") // the page has the rest
+		fmt.Fprintf(&b, "  %s: %s. Fix: %s.\n", calls(c.Calls), c.Title, fix)
+	}
 	var notes []string
 	from := map[string][]string{} // several scenarios often share a note
 	for _, r := range rep.Results {
