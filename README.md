@@ -1,8 +1,16 @@
 # capproof
 
-<p align="center"><img src="docs/hero.svg" width="760" alt="capproof: the cap was $0.0045, the naive gateway billed $0.013536 (300.8%, BREACHED); the strict gateway stopped at 90.2% (HELD)"></p>
+**Your LLM gateway says the budget is $50. capproof checks if it really stops there.**
 
-Does your LLM spend cap hold when things go wrong?
+<p align="center"><img src="docs/demo.gif" width="820" alt="Terminal demo of capproof demo with a cap of $0.0045. The naive gateway bills 200 to 301% of the cap in all three scenarios and gets BREACHED. The strict gateway stops at 90.2% each time and gets HELD."></p>
+
+<p align="center"><sub>Real output of <code>capproof demo</code>. No API key, no real provider, no cost.</sub></p>
+
+| | |
+|---|---|
+| **The problem** | Many gateways count spend after each answer. Send 30 calls at once and all of them pass before the first one is counted. |
+| **What you do** | Point capproof at your gateway, in Docker or in CI. It sends bursts, drops streams and hides the usage numbers. |
+| **What you get** | `HELD` or `BREACHED`, with the amount that was really billed, and an exit code for CI. |
 
 > **Used by LiteLLM to confirm its own bugs.** On 18 December 2026 a LiteLLM collaborator ran capproof's
 > scenarios against LiteLLM's main branch and confirmed two budget bugs it had found:
@@ -166,6 +174,18 @@ and sends nothing without `-confirm`. See [docs/provider-lab.md](docs/provider-l
   prices, a valid bound on input size, and a provider that honours its output limit.
 - **It tests enforcement only.** It doesn't measure latency, routing or anything else
   a gateway does, and an overshoot may be a deliberate design choice.
+
+## Feedback
+
+Tried it on your own project? Which gateway did you test, and did its cap hold?
+
+- What worked, and what failed?
+- What was confusing?
+- What would make you keep using it?
+
+[Answer in an issue](https://github.com/NAMAN-VERMA-02/capproof/issues/new?title=Feedback%3A%20&body=%2A%2AWhat%20did%20you%20run%20it%20on%3F%2A%2A%0A%0A%2A%2AWhat%20worked%3F%2A%2A%0A%0A%2A%2AWhat%20failed%20or%20was%20confusing%3F%2A%2A%0A%0A%2A%2AWhat%20would%20make%20you%20keep%20using%20it%3F%2A%2A%0A). Two lines are enough, and "I gave up at step 2" is a useful answer.
+
+If capproof showed you something about your gateway, a star helps other people find it.
 
 ## Contributing
 
