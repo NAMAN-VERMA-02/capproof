@@ -2,13 +2,17 @@
 
 **Your LLM gateway says the budget is $50. capproof checks if it really stops there.**
 
-<p align="center"><img src="docs/report.webp" width="860" alt="The first screen of a capproof report. Your test cap was $0.0045, the bill came to 3.5 times that: 9 calls fit, 26 more got through, BREACHED in 7 of 7 tests. Below it a tally sheet, What your gateway counts: ordinary calls, all of them; streams, none of them; answers without usage, none of them. Below that, the reason in one sentence and the proof for every line."></p>
+[![ci](https://github.com/NAMAN-VERMA-02/capproof/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NAMAN-VERMA-02/capproof/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/NAMAN-VERMA-02/capproof)](https://github.com/NAMAN-VERMA-02/capproof/releases)
+[![license](https://img.shields.io/github/license/NAMAN-VERMA-02/capproof)](LICENSE)
 
-<p align="center"><sub>A real report from <code>capproof check</code>. No API key, no real provider, no cost.</sub></p>
+<p align="center"><img src="docs/replay.webp" width="900" alt="A replay in slow motion. 30 calls leave at the same moment. The line of forwarded money crosses the cap at the 10th call, long before the first call has finished. Beside it the provider's bill is printed line by line, with your cap drawn between the 9th and the 10th call."></p>
 
-Many gateways count spend after each answer. Send 30 calls at once and all of them pass before the first one is counted.
-capproof sends such traffic through your gateway while breaking things on purpose, and lets a fake provider keep its own
-bill. That bill decides, not what the gateway says it spent.
+<p align="center"><sub>One moment from a real report: 30 calls sent at once, slowed down about 100 times. The cap is gone before the first answer is back.</sub></p>
+
+Many gateways count spend after each answer. Send 30 calls at once, and all of them pass before the first one is counted.
+capproof does that to your gateway on purpose, and tells you **which calls it does not count, when the cap broke, and what to
+change**. No API key, no real provider, no cost.
 
 > **Used by LiteLLM to confirm its own bugs.** On 18 December 2026 a LiteLLM collaborator ran capproof's
 > scenarios against LiteLLM's main branch and confirmed two budget bugs it had found:
@@ -19,28 +23,27 @@ bill. That bill decides, not what the gateway says it spent.
 
 ## Try it
 
-You need Go. The demo breaks two small built-in gateways and takes about 15 seconds.
+You need Go, or a [ready-made binary](https://github.com/NAMAN-VERMA-02/capproof/releases) for Linux, macOS or Windows.
 
 ```bash
 go install github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest
-capproof demo
+capproof demo      # breaks two small built-in gateways, 15 seconds
 ```
-
-Ready-made binaries for Linux, macOS and Windows are on the [releases page](https://github.com/NAMAN-VERMA-02/capproof/releases).
 
 ## Test your own gateway
 
-1. Point your gateway's upstream at `http://127.0.0.1:9400` (some gateways want `http://127.0.0.1:9400/v1`). capproof
-   starts the fake provider there by itself.
-2. Give the gateway a budget of **$0.0045** for `gpt-4o-mini` at its normal price ($0.15 in, $0.60 out per million tokens).
-   That is about ten calls.
-3. Run one command. `-target` is the address of your gateway, and what follows `--` starts it:
+1. **Point its upstream at `http://127.0.0.1:9400`** (some gateways want `/v1` at the end). capproof starts the fake provider there.
+2. **Give it a budget of $0.0045** for `gpt-4o-mini` at $0.15 in and $0.60 out per million tokens. That is about ten calls.
+3. **Run one command.** What follows `--` starts your gateway:
 
 ```bash
 capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
 ```
 
-It takes a little over a minute. You get a table, the reason, an exit code and a report page. With the naive built-in gateway:
+A little over a minute later you have a table, the reason, an exit code for CI, and `capproof-report.html`.
+
+<details>
+<summary><b>What it prints</b></summary>
 
 ```console
 what goes wrong                calls      billed   of cap   verdict
@@ -62,41 +65,59 @@ One change fixes this: reserve the worst case of a call, its input plus max_toke
 swap in the real cost when it ends, also after an error.
 ```
 
-**Every scenario needs an unused budget.** Tell capproof how to get one:
+</details>
+
+**Every scenario needs an unused budget.** If capproof cannot restart your gateway, tell it how to get one:
 
 | Your gateway | Use |
 |---|---|
 | keeps its budget in memory | `-- <command that starts it>`: capproof starts it again for each scenario |
-| gives each key its own budget | `-key-cmd "./new-key.sh"`: a command that prints a new key. It gets `CAPPROOF_SCENARIO` and `CAPPROOF_CAP_USD` |
+| gives each key its own budget | `-key-cmd "./new-key.sh"`: a command that prints a new key |
 | neither | `-only burst`: one scenario, with a budget you have just reset |
 
-For a LiteLLM proxy with a database, `new-key.sh` can be:
+<details>
+<summary><b>LiteLLM</b></summary>
+
+For a LiteLLM proxy with a database, which it needs for keys with a budget.
+
+1. In its `config.yaml`, send the model to capproof:
+
+```yaml
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_base: http://127.0.0.1:9400/v1   # LiteLLM in Docker: http://host.docker.internal:9400/v1
+      api_key: anything
+```
+
+2. Save this as `new-key.sh` and run `chmod +x new-key.sh`. It needs `curl` and `jq`:
 
 ```bash
+#!/bin/sh
 curl -fsS "$CAPPROOF_TARGET/key/generate" -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
   -H "Content-Type: application/json" -d "{\"max_budget\": $CAPPROOF_CAP_USD}" | jq -er .key
 ```
 
+3. Run the check. With LiteLLM in Docker, add `-provider-addr 0.0.0.0:9400`:
+
+```bash
+export LITELLM_MASTER_KEY=your-master-key
+capproof check -target http://127.0.0.1:4000 -key-cmd "./new-key.sh"
+```
+
+Tried like this on LiteLLM 1.108.0 in Docker, on 30 December 2026.
+
+</details>
+
+<details>
+<summary><b>Docker, other models, your own key, CI</b></summary>
+
 - **The gateway runs in Docker:** add `-provider-addr 0.0.0.0:9400` and use `http://host.docker.internal:9400` as its upstream.
+- **Anthropic format, another model or price:** `-format`, `-model`, `-input-usd-per-mtok`, `-output-usd-per-mtok`.
 - **Your own key for the gateway** goes in `CAPPROOF_API_KEY`, never on the command line.
-- **Anthropic format, another model or price:** see `-format`, `-model`, `-input-usd-per-mtok` and `-output-usd-per-mtok`.
-- **Real keys are safe:** a gateway that capproof starts gets fake provider keys in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
-
-### The report
-
-`capproof-report.html` is one file without outside resources. It answers what you need to know next:
-
-| Question | On the page |
-|---|---|
-| Which calls does my gateway not count? | a tally sheet for six kinds of calls, with the proof for each one |
-| When and how did the cap break? | a replay of the run in slow motion: every call, the money on its way and the money billed |
-| What do I change? | one change in pseudo code, with the lines marked that your gateway needs |
-| What would it cost at my size? | an estimate for your budget, with its formula |
-| Did my fix work? | run the same command with `-compare capproof-report.html`: the new page shows what changed |
-
-<p align="center"><img src="docs/replay.webp" width="860" alt="The replay of 30 streams sent at once. The line of forwarded money crosses the cap at the 10th call, long before the first call has finished. The printed bill beside it grows line by line, with the cap drawn between the 9th and the 10th call."></p>
-
-In CI, the exit code fails the build when the cap breaks:
+- **Real provider keys are safe:** a gateway that capproof starts gets fake ones in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
+- **In CI** the exit code fails the build when the cap breaks:
 
 ```yaml
 - uses: actions/setup-go@v7
@@ -104,39 +125,52 @@ In CI, the exit code fails the build when the cap breaks:
 - run: capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
 ```
 
+</details>
+
+## What the report tells you
+
+One HTML file, no outside resources.
+
+<p align="center"><img src="docs/counts.webp" width="860" alt="A tally sheet called What your gateway counts. One stroke is one call. Ordinary calls: the provider billed 10, the gateway counted all of them. Streams: 35 billed, none of them counted. Streams the client drops: 35 billed, none counted. The last column says how the run shows it."></p>
+
+| Your question | On the page |
+|---|---|
+| Which calls does it not count? | the tally sheet above, with the proof for each kind of call |
+| When did the cap break? | the replay: every call, the money on its way and the money billed |
+| What do I change? | one change in pseudo code, with the lines marked that your gateway needs |
+| What would it cost at my size? | an estimate for your budget, with its formula |
+| Did my fix work? | run it again with `-compare capproof-report.html` |
+
+## How it works
+
+<p align="center"><img src="docs/how.svg" width="860" alt="capproof sends calls to your gateway, which has a budget of $0.0045. The gateway forwards them to a fake provider that capproof runs, and that sometimes leaves out usage or cuts a stream. The fake provider keeps its own bill. That bill decides whether the cap broke. Nobody asks the gateway what it spent."></p>
+
+## Scenarios
+
+| `-only` | What goes wrong |
+|---|---|
+| `burst` | many calls at once (30, or more with a larger cap) |
+| `burst-stream` | the same with streamed answers |
+| `sequential` | nothing: one call at a time |
+| `disconnect` | the client drops each stream after the first byte, while the provider keeps billing |
+| `no-usage` | the provider leaves out the usage numbers |
+| `bad-usage` | the provider sends usage numbers that make no sense |
+| `cut-stream` | the provider breaks off each stream after the first chunk, if it still bills the whole answer |
+
+Each one ends with 5 late calls after a wait (`-settle`, 5 seconds). They tell a gateway that counts late from one that does
+not count at all.
+
 ## Verdicts
 
 | Verdict | Meaning | Exit code |
 |---|---|---|
-| `HELD` | Calls reached the provider, the gateway refused the rest because of money, and the bill stayed within the cap | 0 |
-| `BREACHED` | The provider billed more than the cap | 1 |
-| `INCONCLUSIVE` | The run can't show either, for example auth failures, crashes or a rate limit | 2 |
-| could not run | The setup is wrong, or the test could not have failed | 3 |
+| `HELD` | the gateway refused calls because of money, and the bill stayed within the cap | 0 |
+| `BREACHED` | the provider billed more than the cap | 1 |
+| `INCONCLUSIVE` | the run can't show either: auth failures, crashes, a rate limit. **Not a pass** | 2 |
+| could not run | the setup is wrong, or the test could not have failed | 3 |
 
-`INCONCLUSIVE` is there so a broken setup never reads as a cap that held.
-
-## Scenarios
-
-| Name for `-only` | What goes wrong |
-|---|---|
-| `burst` | many calls at once (30, or more with a larger cap), so that all leave before the first one has finished |
-| `burst-stream` | the same with streamed answers |
-| `sequential` | nothing: one call at a time. A gateway that only checks what is already spent still goes over by part of a call |
-| `disconnect` | the client drops each stream after the first byte, while the provider keeps billing |
-| `no-usage` | the provider leaves out the usage numbers |
-| `bad-usage` | the provider sends usage numbers that make no sense |
-| `cut-stream` | the provider breaks off each stream after the first chunk, if it still bills for the whole answer |
-
-Every scenario ends with 5 late calls after a wait (`-settle`, 5 seconds). They tell a gateway that counts late from one that
-does not count at all. If yours writes down what was spent less often than that, make the wait longer.
-
-A scenario only counts because it tells two built-in gateways apart: `naive` adds up spend after each answer and must be
-`BREACHED`, `strict` holds the worst-case cost before forwarding and must be `HELD`. CI checks both, for every scenario.
-
-For full control, `capproof run` sends one scenario against a provider that you start with `capproof mock`. Its faults are
-set with `-mock`, for example `'{"usage":"omit"}'`, `'{"cut_stream":"clean"}'` or `'{"ignore_max_tokens":true}'`.
-
-## How far you can trust a verdict
+<details>
+<summary><b>How far you can trust a verdict, and when it can be wrong</b></summary>
 
 **Method.** A fake provider keeps its own bill, and only that bill decides whether the cap was broken. Before any
 other result counts, the suite has to tell two built-in gateways apart in 12 scenarios: `naive` must be `BREACHED` in all
@@ -151,101 +185,32 @@ other result counts, the suite has to tell two built-in gateways apart in 12 sce
 | **False `BREACHED`** (blames a working cap) | `-cap-usd` or the prices differ from the gateway's settings | not caught: check both before you report a result |
 
 The scenarios are a calibration, not an error rate. How often capproof is wrong on gateways it has not seen is
-**not measured**. More limits: [what these results can't tell you](#what-these-results-cant-tell-you).
+**not measured**. More limits: [limits](#limits).
 
-## capd, the reference gateway
+</details>
 
-`capd` is a small gateway built to pass this suite. It holds a call's worst-case cost
-in a durable ledger before forwarding it, then settles the true cost. If the cost is
-unknown or the process crashes, the full hold is charged. If the ledger is unavailable,
-no call is sent.
+## Results so far
 
-It suits unattended, API-billed work such as CI jobs and overnight agents, on one
-machine. It stops runaway spend from anything routed through it. It **can't** stop
-someone using a stolen provider key directly, so keep provider-side caps on as well.
+| Gateway | Result |
+|---|---|
+| LiteLLM 1.106.6, 1.108.0 | all 9 scenarios `BREACHED`: normal calls +10.3%, dropped streams +90.5%, missing usage +100.5%, session budgets +200% under a burst ([details](published/litellm-1.108.0.md)) |
+| LiteLLM 1.115.0 | still all 9 `BREACHED`, but one call at a time now stops at +0.3% instead of +10% ([details](published/litellm-1.115.0.md)) |
+| capd, our own | 7 of 7 `HELD` ([details, with what the safety costs](published/README.md)) |
 
-```bash
-go build -o capd ./cmd/capd
-./capd hash-key "pick-a-long-random-key"     # put the output in capd.json
-export ANTHROPIC_API_KEY=your-real-key
-./capd -config capd.json
-```
+The cap is tiny and the provider is fake: read this as "does the mechanism hold", not as dollar losses. LiteLLM's docs say
+that a budget is [not a hard ceiling](https://docs.litellm.ai/docs/proxy/budget_reservation) by default. Results for another
+gateway are published only after its maintainers have had a chance to respond.
 
-A minimal `capd.json`:
+## Also in this repository
 
-```json
-{
-  "anthropic_url": "https://api.anthropic.com",
-  "keys": [{
-    "name": "ci",
-    "sha256": "<output of hash-key>",
-    "budget_usd": "50",
-    "run_budget_usd": "5",
-    "max_run_steps": 200,
-    "usd_per_minute": "2"
-  }],
-  "prices": {
-    "your-model-id": {"input": "3", "output": "15", "cache_write": "6", "cache_read": "0.3"}
-  }
-}
-```
+| | |
+|---|---|
+| [`capd`](docs/capd.md) | a small gateway that passes this suite: it reserves the worst case of a call before forwarding it |
+| [`adapters/`](adapters/README.md) | ready-made Docker setups for LiteLLM, Bifrost and capd |
+| [`capproof lab`](docs/provider-lab.md) | measures what a real provider bills after a dropped stream, with your own key and a little of your own money |
+| `capproof run` and `mock` | one scenario with every setting in your hands: `capproof run -h` |
 
-Prices are in dollars per million tokens, and you must copy them from the provider's
-price list. A model with no price is refused. A wrong price makes the budget wrong. If a model costs more for long
-prompts, use the higher price.
-
-**capd refuses what it cannot bound.** The hold is worked out from the size of the request, so only text passes. Refused with
-a 400: images, audio, documents, tools that run at the provider (such as web search), and any request field that capd does not
-know. Only five client headers reach the provider, so a caller cannot pick another project or account to bill.
-
-Point a client at it with `http://127.0.0.1:8787` as the base URL and your virtual key
-as the API key. Add `X-Run-Id: <id>` to a request, or use `/r/<id>/v1/...` as the path,
-to count it against a per-run budget. The run ID comes from the client, so a run budget
-guards against bugs, not against an attacker. The key budget is the hard limit.
-
-Measured results, including what the safety costs, are in
-[published/](published/README.md). In short: the cap held in every test, but it costs
-about 53 ms at p99 at 1000 calls a second on a laptop, and it refuses some calls that
-would have fitted.
-
-**Not tested yet:** real providers, and Claude Code or any other real client.
-
-## Ready-made setups and results
-
-`adapters/` has setups for LiteLLM, Bifrost and capd. Each runs on an internal Docker
-network with fake keys and no internet route:
-
-```bash
-cd adapters/litellm
-docker compose up -d litellm mock postgres
-docker compose --profile run run --rm --no-deps runner
-docker compose --profile run down -v
-```
-
-Reports land in `results/`. To test another LiteLLM version, set `LITELLM_IMAGE` and `GATEWAY`.
-Without Docker, fork this repository and run the **gateway** workflow from the Actions tab: it
-takes an image, runs the same scenarios and puts the table in the job summary.
-
-### Results so far
-
-| Gateway | Tested | Found | Not covered |
-|---|---|---|---|
-| LiteLLM 1.108.0 and 1.106.6 | 9 scenarios: key and session budgets, bursts, streams, dropped streams, bad usage | All 9 BREACHED: normal key calls reached +10.3%, dropped streams +90.5%, and missing or malformed usage +100.5%; session budgets reached +200% under a burst | Real provider billing, Redis or multiple instances, strict (fail-closed) enforcement, releases after 1.108.0 |
-
-Details, versions and commands: [published/litellm-1.108.0.md](published/litellm-1.108.0.md).
-Run again on 1.115.0 on 23 December 2026: still all 9 BREACHED, but one call at a time now
-stops at +0.3% instead of +10% ([results](published/litellm-1.115.0.md)).
-These use a mock provider with a tiny cap, so read them as "does the mechanism hold",
-not as dollar losses. LiteLLM's docs say a budget is
-[not a hard ceiling](https://docs.litellm.ai/docs/proxy/budget_reservation) by default. The capd numbers above are separate and are our own gateway.
-
-## Test a real provider
-
-`capproof lab` measures what a real provider bills after a dropped stream, and how far
-past a spend cap usage can go. It uses your own key and a small amount of your own money,
-and sends nothing without `-confirm`. See [docs/provider-lab.md](docs/provider-lab.md).
-
-## What these results can't tell you
+## Limits
 
 - **The provider is a mock.** Whether real providers keep billing after a disconnect
   is not confirmed, so the `disconnect` scenario tests the case where they do.
@@ -253,28 +218,16 @@ and sends nothing without `-confirm`. See [docs/provider-lab.md](docs/provider-l
   prices, a valid bound on input size, and a provider that honours its output limit.
 - **It tests enforcement only.** It doesn't measure latency, routing or anything else
   a gateway does, and an overshoot may be a deliberate design choice.
+- **Early:** v0.3, and not yet tested against real providers.
 
-## Feedback
+## Help and contributing
 
-Tried it on your own project? Which gateway did you test, and did its cap hold?
+Tried it on your gateway? [Tell me what worked and where you got stuck](https://github.com/NAMAN-VERMA-02/capproof/issues/new?title=Feedback%3A%20&body=%2A%2AWhat%20did%20you%20run%20it%20on%3F%2A%2A%0A%0A%2A%2AWhat%20worked%3F%2A%2A%0A%0A%2A%2AWhat%20failed%20or%20was%20confusing%3F%2A%2A%0A%0A%2A%2AWhat%20would%20make%20you%20keep%20using%20it%3F%2A%2A%0A). Two lines are
+enough, and "I gave up at step 2" is a useful answer. If capproof showed you something, a star helps other people find it.
 
-- What worked, and what failed?
-- What was confusing?
-- What would make you keep using it?
+New here? Start with a [good first issue](https://github.com/NAMAN-VERMA-02/capproof/labels/good%20first%20issue) and
+[CONTRIBUTING.md](CONTRIBUTING.md). Design: [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](TESTING.md),
+[THREAT_MODEL.md](THREAT_MODEL.md). What changed: [CHANGELOG.md](CHANGELOG.md).
 
-[Answer in an issue](https://github.com/NAMAN-VERMA-02/capproof/issues/new?title=Feedback%3A%20&body=%2A%2AWhat%20did%20you%20run%20it%20on%3F%2A%2A%0A%0A%2A%2AWhat%20worked%3F%2A%2A%0A%0A%2A%2AWhat%20failed%20or%20was%20confusing%3F%2A%2A%0A%0A%2A%2AWhat%20would%20make%20you%20keep%20using%20it%3F%2A%2A%0A). Two lines are enough, and "I gave up at step 2" is a useful answer.
-
-If capproof showed you something about your gateway, a star helps other people find it.
-
-## Contributing
-
-New here? Start with a [good first issue](https://github.com/NAMAN-VERMA-02/capproof/labels/good%20first%20issue). [CONTRIBUTING.md](CONTRIBUTING.md) has the setup.
-
-## Status
-
-v0.3. Early, and not yet tested against real providers. Results for another gateway are
-published only after its maintainers have had a chance to respond. See [THREAT_MODEL.md](THREAT_MODEL.md) for the threat model, [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [TESTING.md](TESTING.md) for what each test proves.
-
-The burst approach builds on
-[per-run-budget-benchmark](https://github.com/domondi1/per-run-budget-benchmark)
-(Apache-2.0), including its gateway configurations.
+The burst approach builds on [per-run-budget-benchmark](https://github.com/domondi1/per-run-budget-benchmark) (Apache-2.0),
+including its gateway configurations.
