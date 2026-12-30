@@ -65,4 +65,4 @@ go test -run '^$' -bench Admission ./internal/capd
 ```
 
 For the Docker suite, run `python adapters/capd/gen_config.py`, then follow the steps in
-the main README from `adapters/capd`, starting `capd mock` in place of the gateway.
+[adapters/README.md](../adapters/README.md) from `adapters/capd`, starting `capd mock` in place of the gateway.
