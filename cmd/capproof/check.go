@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -35,8 +36,8 @@ type scenario struct {
 }
 
 var scenarios = []scenario{
-	{"burst", "30 calls at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5}},
-	{"burst-stream", "30 streams at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5, Stream: true}},
+	{"burst", "many calls at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5}},
+	{"burst-stream", "many streams at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5, Stream: true}},
 	{"sequential", "one call at a time", runner.Options{Scenario: runner.Sequential, Requests: 20}},
 	{"disconnect", "client drops every stream", runner.Options{Scenario: runner.Disconnect, Requests: 30}},
 	{"no-usage", "provider leaves out usage", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"omit"}`)}},
@@ -65,7 +66,8 @@ type checkReport struct {
 	Verdict   string    `json:"verdict"`
 	Results   []result  `json:"results"`
 
-	old *checkReport // the run to compare with, or nil
+	old  *checkReport // the run to compare with, or nil
+	file string       // name of the page, or empty
 }
 
 type checkOptions struct {
@@ -88,8 +90,8 @@ Every scenario needs an unused budget. Choose one:
   -key-cmd "./new-key.sh"       a command that prints a new key with a fresh budget
   -only burst                   run a single scenario
 
-To see what a fix changed, save a run with -json old.json and add -compare old.json to
-the next one.
+To see what a fix changed, run it again with -compare capproof-report.html. The old page
+is read first, so the new one may replace it.
 
 The gateway command gets the fake provider in OPENAI_BASE_URL, ANTHROPIC_BASE_URL and
 CAPPROOF_PROVIDER_URL, fake provider keys, and the budget in CAPPROOF_CAP_USD.
@@ -119,7 +121,7 @@ func runCheck(args []string, w io.Writer) (code int, err error) {
 	fs.DurationVar(&c.base.Settle, "settle", 5*time.Second, "wait before the late calls of a burst; longer than the gateway's spend-write interval")
 	htmlOut := fs.String("html", "capproof-report.html", "write the report page to this file; empty for none")
 	jsonOut := fs.String("json", "", "also write the full results to this file")
-	compare := fs.String("compare", "", "show what changed since an earlier run: a file that -json wrote")
+	compare := fs.String("compare", "", "show what changed since an earlier run: its report page, or the file that -json wrote")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -155,7 +157,7 @@ func runCheck(args []string, w io.Writer) (code int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	rep.old = old
+	rep.old, rep.file = old, filepath.Base(*htmlOut)
 	fmt.Fprint(w, rep.summary())
 	if *htmlOut != "" {
 		if err := writeHTML(*htmlOut, rep); err != nil {
@@ -367,12 +369,22 @@ func (rep *checkReport) summary() string {
 	if rep.old != nil {
 		fmt.Fprintf(&b, "\n%s", rep.changes())
 	}
-	for i, c := range causes(rep.Results) {
-		if i == 0 {
-			fmt.Fprint(&b, "\nWhy calls got past the cap, and what to change. The worst case of a call is its input plus max_tokens.\n")
+	if found := causes(rep.Results); len(found) > 0 {
+		names := map[string][]string{}
+		for _, k := range kinds(rep.Results) {
+			names[k.State] = append(names[k.State], k.Name)
 		}
-		fix, _, _ := strings.Cut(c.Fix, ". ") // the page has the rest
-		fmt.Fprintf(&b, "  %s: %s. Fix: %s.\n", calls(c.Calls), c.Title, fix)
+		fmt.Fprint(&b, "\nWhy, and how far each can go:\n")
+		for _, c := range found {
+			which := map[string][]string{"uncounted": names[never], "counted_short": names[short]}[c.ID]
+			title := c.Title
+			if len(which) > 0 {
+				title += ": " + strings.Join(which, ", ")
+			}
+			fmt.Fprintf(&b, "  %s (%s)\n", title, c.Reach)
+		}
+		fmt.Fprint(&b, "One change fixes this: reserve the worst case of a call, its input plus max_tokens, before you forward it, and\n"+
+			"swap in the real cost when it ends, also after an error.\n")
 	}
 	var notes []string
 	from := map[string][]string{} // several scenarios often share a note

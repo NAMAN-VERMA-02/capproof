@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/NAMAN-VERMA-02/capproof/internal/money"
@@ -31,14 +32,55 @@ type view struct {
 	Size      size4you  `json:"size"`
 	Before    string    `json:"before,omitempty"` // date of the run it is compared with
 	// BeforeNote says why the percentages of the two runs are not like for like, if so.
-	BeforeNote string `json:"before_note,omitempty"`
-	Tests      []test `json:"tests"`
+	BeforeNote string     `json:"before_note,omitempty"`
+	Kinds      []kind     `json:"kinds"`
+	Parallel   parallel   `json:"parallel"`
+	Code       []codeLine `json:"code"`            // the one change that removes all causes; empty without causes
+	Price      *price     `json:"price,omitempty"` // nil when the calls were not all of one size
+	Times      string     `json:"times"`           // the highest bill, as "3.5 times" the cap; empty when it is near or below
+	File       string     `json:"file"`            // name of the page, for the next command
+	Next       string     `json:"next"`
+	Command    string     `json:"command"`
+	Tests      []test     `json:"tests"`
+}
+
+// kind is one kind of call, and whether the gateway counts it once it has finished.
+type kind struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"` // counted, never, short or open
+	Proof string `json:"proof"`
+	Test  string `json:"test"` // the name of the test that shows it
+}
+
+// parallel says what happens to calls that arrive while others still run.
+type parallel struct {
+	State string `json:"state"` // reserves, races or open
+	Proof string `json:"proof"`
+	Test  string `json:"test"`
+}
+
+// codeLine is one line of the fix. For names the causes that were found and need it.
+type codeLine struct {
+	Text string   `json:"text"`
+	Note string   `json:"note"`
+	For  []string `json:"for"`
+}
+
+// price is what one call costs at the provider.
+type price struct {
+	InputTokens   int64   `json:"input_tokens"`
+	OutputTokens  int64   `json:"output_tokens"`
+	InputPerMTok  float64 `json:"input_per_mtok"`
+	OutputPerMTok float64 `json:"output_per_mtok"`
+	Text          string  `json:"text"`
 }
 
 // test is one scenario.
 type test struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
+	About      string   `json:"about"` // what the test does
 	Verdict    string   `json:"verdict"`
 	Story      string   `json:"story"` // what happened, in one or two sentences
 	Billed     float64  `json:"billed"`
@@ -48,9 +90,11 @@ type test struct {
 	Reached    int64    `json:"reached"` // calls that reached the provider
 	Past       int      `json:"past"`    // calls that no longer fitted
 	Sent       int      `json:"sent"`
-	Refused    int      `json:"refused"`
+	Refused    int      `json:"refused"` // turned away in a way that may be about the budget
+	Failed     int      `json:"failed"`  // any other call without a good answer
 	CallCost   float64  `json:"call_cost"`
-	CapAt      *float64 `json:"cap_at"` // when the bill went over the cap
+	OverAt     *float64 `json:"over_at"` // when the provider got the first call past the cap
+	CapAt      *float64 `json:"cap_at"`  // when the billed amount crossed the cap
 	Calls      []sent   `json:"calls"`
 	Bill       []billed `json:"bill"`
 	Reasons    []string `json:"reasons"`
@@ -86,9 +130,10 @@ type answer struct {
 
 // before is the same scenario in an earlier run.
 type before struct {
-	Verdict string  `json:"verdict"`
-	Billed  float64 `json:"billed"`
-	Pct     float64 `json:"pct"`
+	Verdict    string  `json:"verdict"`
+	Billed     float64 `json:"billed"`
+	BilledText string  `json:"billed_text"`
+	Pct        float64 `json:"pct"`
 }
 
 // cause is one weakness of the gateway, found in one or more scenarios.
@@ -96,11 +141,8 @@ type cause struct {
 	ID      string   `json:"id"`
 	Title   string   `json:"title"`
 	Meaning string   `json:"meaning"`
-	Fix     string   `json:"fix"`
-	Code    string   `json:"code"`
+	Reach   string   `json:"reach"` // how far past the cap it can go
 	Calls   int      `json:"calls"` // calls that got through because of it
-	Cost    float64  `json:"cost"`  // and what they were billed
-	Share   float64  `json:"share"` // of all causes together, 0 to 100
 	Tests   []string `json:"tests"`
 }
 
@@ -108,9 +150,14 @@ type cause struct {
 type size4you struct {
 	// RaceShare is how many of the calls that should have been stopped in a burst got
 	// through, from 0 to 1.
-	RaceShare float64 `json:"race_share"`
-	// Uncounted names the scenarios in which finished calls were not counted.
+	RaceShare    float64 `json:"race_share"`
+	RaceMeasured bool    `json:"race_measured"`
+	// Uncounted names the kinds of calls that are never counted.
 	Uncounted []string `json:"uncounted"`
+	// ShortFactor is how many times the cap was billed before a gateway that counts too
+	// little refused calls, or 0.
+	ShortFactor float64 `json:"short_factor"`
+	LastCall    bool    `json:"last_call"` // one call more than fits gets through
 }
 
 func usd(p money.Pico) float64 { return p.USD() }
@@ -129,7 +176,7 @@ func newView(rep *checkReport) *view {
 		v.Cap = usd(r.Cap)
 		t := test{
 			ID: r.ID, Name: r.Name, Verdict: r.Verdict, Story: story(r), Billed: usd(r.Billed), BilledText: r.Billed.String(), Pct: r.UsablePct,
-			Fits: r.CallsCapAllows, Reached: r.Provider.Requests, Sent: r.Sent, Refused: r.Sent - r.Admitted, CallCost: usd(r.CallCost),
+			Fits: r.CallsCapAllows, Reached: r.Provider.Requests, Sent: r.Sent, Refused: r.Refused, Failed: r.Sent - r.Admitted - r.Refused, About: about(r), CallCost: usd(r.CallCost),
 			CapAt: r.CapReachedMS, Before: rep.earlier(r.ID),
 			// Lists start empty and not nil: report.js loops over them, and null has no length.
 			Calls: []sent{}, Bill: []billed{}, Answers: []answer{},
@@ -144,6 +191,9 @@ func newView(rep *checkReport) *view {
 				one.Steps = append(one.Steps, [2]float64{s.MS, usd(s.Cost)})
 			}
 			if b.Past != "" {
+				if t.Past == 0 {
+					t.OverAt = &one.Start
+				}
 				t.Past++
 			}
 			t.Bill = append(t.Bill, one)
@@ -160,26 +210,39 @@ func newView(rep *checkReport) *view {
 		worst := slices.MaxFunc(v.Tests, func(a, b test) int { return cmp.Compare(a.Billed, b.Billed) })
 		v.Worst = &worst
 	}
-	v.Causes = causes(rep.Results)
-	var past float64
-	for _, c := range v.Causes {
-		past += c.Cost
+	if v.Worst != nil && v.Verdict == runner.Breached && v.Worst.Pct >= 110 { // less is no factor worth a headline
+		v.Times = times(v.Worst.Pct)
 	}
-	for i := range v.Causes {
-		v.Causes[i].Share = v.Causes[i].Cost / past * 100
-	}
-	v.Size = yourSize(rep.Results)
+	v.Kinds, v.Parallel, v.Causes = kinds(rep.Results), together(rep.Results), causes(rep.Results)
+	v.Code, v.Price, v.Size = codeFor(v.Causes), priceOf(rep.Results), yourSize(rep.Results)
+	v.next(cmp.Or(rep.file, "capproof-report.html"))
 	return v
+}
+
+// next says how to go on. It never shows the real command, which can contain keys.
+func (v *view) next(file string) {
+	v.File = file
+	if strings.ContainsAny(file, " '&()") {
+		file = `"` + file + `"`
+	}
+	v.Command = "capproof check -compare " + file + " ..."
+	switch v.Verdict {
+	case runner.Breached:
+		v.Next = "Then run your command again with this page to compare with. The new page shows what your change did."
+	case runner.Held:
+		v.Next = "After the next change to your gateway, run your command again with this page to compare with. The new page shows if anything got worse."
+	default:
+		v.Next, v.Command = "Then run your command again.", "capproof check ..."
+	}
 }
 
 // Percent prints a share of the cap for the page.
 func (t test) Percent() string { return strconv.FormatFloat(t.Pct, 'f', 1, 64) + "%" }
 
-// Over is how far the bill went past the cap, in dollars, or zero.
-func (v view) Over() string { return dollars(max(0, v.Worst.Billed-v.Cap)) }
-
 // Left is how much of the cap the highest bill did not use, or zero.
 func (v view) Left() string { return dollars(max(0, v.Cap-v.Worst.Billed)) }
 
 // dollars prints an amount the way the rest of capproof does.
-func dollars(amount float64) string { return money.Pico(math.Round(amount * 1e12)).String() }
+func dollars(amount float64) string { return pico(amount).String() }
+
+func pico(amount float64) money.Pico { return money.Pico(math.Round(amount * 1e12)) }

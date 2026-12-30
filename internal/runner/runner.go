@@ -653,6 +653,12 @@ func classify(statuses map[string]int) (config, server, refusals int) {
 	return config, server, refusals
 }
 
+// IsRefusal reports whether a status may be a budget decision.
+func IsRefusal(status string) bool {
+	_, _, refusals := classify(map[string]int{status: 1})
+	return refusals == 1
+}
+
 // Text renders the report for a terminal.
 func (rep *Report) Text() string {
 	var b strings.Builder

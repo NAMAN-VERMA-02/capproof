@@ -78,8 +78,8 @@ func (r *run) loadBill(ctx context.Context) {
 	r.r.CapReachedMS = reached(r.r.Bill, r.r.Cap)
 }
 
-// clockSlack covers the coarse clocks behind two timestamps that are compared.
-const clockSlack = 5 // milliseconds
+// ClockSlack covers the coarse clocks behind two timestamps that are compared.
+const ClockSlack = 5 // milliseconds
 
 // markPast goes through the calls in the order in which the provider got them, and
 // marks each one that no longer fitted under the cap with the reason it got through.
@@ -99,7 +99,7 @@ func markPast(bill []Billed, calls []Call, limit money.Pico) {
 		}
 		var finished, open money.Pico
 		for _, earlier := range bill[:i] {
-			if earlier.EndMS <= decided+clockSlack {
+			if earlier.EndMS <= decided+ClockSlack {
 				finished = money.Add(finished, earlier.Cost)
 			} else {
 				open = money.Add(open, earlier.Cost)
