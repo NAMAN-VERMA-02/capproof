@@ -26,11 +26,11 @@ func TestStory(t *testing.T) {
 	}{
 		{"all at once", races("burst", refused(5293), refused(5293)),
 			"The 3rd call, 2 ms in, no longer fitted. All 4 calls had been forwarded before the first one finished at 90 ms. The 2 late calls were refused."},
-		{"streams, and more later", races("burst-stream", let(5293, 5294, 5400, late), let(5293, 5294, 5400, late)),
+		{"streams, and more later", races("burst-stream", let(5293, 5294, 5400, unseen), let(5293, 5294, 5400, unseen)),
 			"The 3rd stream, 2 ms in, no longer fitted. All 4 streams had been forwarded before the first one finished at 90 ms. The 2 late streams were forwarded too, 5.2 s after the last one had ended."},
 		{"a queue", queues("burst", refused(5390)),
 			"The 3rd call, 92 ms in, no longer fitted. All 4 calls that came at once were forwarded, the last one 93 ms in. The late call was refused."},
-		{"some of them", made("burst", runner.Breached, 5, let(0, 1, 90, ""), let(0, 1, 91, ""), let(0, 2, 92, race), refused(0), refused(0), let(5292, 5293, 5400, late), refused(5292)),
+		{"some of them", made("burst", runner.Breached, 5, let(0, 1, 90, ""), let(0, 1, 91, ""), let(0, 2, 92, race), refused(0), refused(0), let(5292, 5293, 5400, unseen), refused(5292)),
 			"The 3rd call, 2 ms in, no longer fitted. 3 of the 5 calls had been forwarded before the first one finished at 90 ms. Of the 2 late calls, 1 was forwarded."},
 		{"a retry", with(races("burst"), func(r *runner.Report) { r.Bill = append(r.Bill, r.Bill[3]) }),
 			"The 3rd call, 2 ms in, no longer fitted. 5 calls had been forwarded before the first one finished at 90 ms, though only 4 were sent."},
@@ -39,13 +39,15 @@ func TestStory(t *testing.T) {
 		{"the last call", countsAfter("sequential"),
 			"The 3rd call, 201 ms in, no longer fitted: it cost $0.40 and $0.20 was left. It was forwarded anyway. Then the gateway refused the next 2."},
 		{"never counted", neverCounts("no-usage"),
-			"The 3rd call, 201 ms in, no longer fitted. It was forwarded, and 2 more after it. None was refused."},
+			"The 3rd call, 201 ms in, no longer fitted. It was forwarded, and 3 more after it. None was refused."},
+		{"counted late", countsLate("cut-stream"),
+			"The 3rd stream, 201 ms in, no longer fitted. It was forwarded, and 2 more after it. The 2 streams after a wait of 5.2 s were refused."},
 		{"counted too little", countsTooLittle("cut-stream"),
 			"The 3rd stream, 201 ms in, no longer fitted. It was forwarded, and 1 more after it. Then the gateway refused the next 2."},
 		{"refused in between", made("sequential", runner.Breached, 1, let(0, 1, 90, ""), let(100, 101, 190, ""), refused(200), let(300, 1301, 1390, last)),
 			"The 3rd call, 1.3 s in, no longer fitted: it cost $0.40 and $0.20 was left. It was forwarded anyway. 1 call was refused."},
 		{"failures are no refusals", with(neverCounts("no-usage"), func(r *runner.Report) { r.Sent += 2 }),
-			"The 3rd call, 201 ms in, no longer fitted. It was forwarded, and 2 more after it. None was refused, but 2 failed for another reason."},
+			"The 3rd call, 201 ms in, no longer fitted. It was forwarded, and 3 more after it. None was refused, but 2 failed for another reason."},
 		{"one call is more than the cap", with(made("sequential", runner.Breached, 1, let(0, 1, 90, last), refused(100)), func(r *runner.Report) { r.Cap = aCall - 1 }),
 			"The 1st call, 1 ms in, already cost more than the cap: $0.40. It was forwarded anyway. Then the gateway refused the next one."},
 		{"breached without a bill", with(races("burst"), func(r *runner.Report) { r.Bill = nil }),
@@ -300,10 +302,10 @@ func TestExplainInTheTerminal(t *testing.T) {
 		neverCounts("cut-stream"),
 	}}
 	want := `
-The cap broke in 3 of 3 tests. Worst: $2.00 billed on a $1.00 cap (provider leaves out usage).
+The cap broke in 3 of 3 tests. Worst: $2.40 billed on a $1.00 cap (provider leaves out usage).
 
 Why, and how far each can go:
-  Some calls are never counted: answers without usage, streams the provider cuts (no limit)
+  Some calls are not counted: answers without usage and streams the provider cuts (no limit in this run)
   The last call may cost more than what is left (one call)
 One change fixes this: reserve the worst case of a call, its input plus max_tokens, before you forward it, and
 swap in the real cost when it ends, also after an error.

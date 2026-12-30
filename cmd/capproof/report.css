@@ -66,7 +66,7 @@ margin:clamp(22px,4.4vh,40px) 0 0 var(--edge);padding:var(--top) 32px var(--low)
 .l-out{flex:0 1 auto;min-width:min(9.5em,55%)}
 .BREACHED .l-out b{color:var(--past)}
 .HELD .l-in,.INCONCLUSIVE .l-in{flex-basis:var(--bill)}
-.HELD .l-out,.INCONCLUSIVE .l-out{margin-left:auto;text-align:right}
+.HELD .l-out,.INCONCLUSIVE .l-out{flex:none;min-width:max-content;margin-left:auto;text-align:right}
 .tail{position:relative;justify-self:start;text-align:center}
 .stamp{display:inline-block;padding:4px;border:3px solid currentColor;border-radius:9px;transform:rotate(-7deg);
 -webkit-mask:var(--worn);mask:var(--worn);--worn:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='120'%3E%3Cfilter id='a'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.35' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9 6.6'/%3E%3C/filter%3E%3Crect width='300' height='120' filter='url(%23a)'/%3E%3C/svg%3E")}
@@ -99,7 +99,7 @@ main{overflow-x:clip}
 .sheet-t thead th{padding-top:0;border:0;border-bottom:2px solid var(--ink);color:var(--ink-soft);font-size:.9375rem;font-weight:600}
 .sheet-t tbody th{width:21%;font-size:1.1875rem;line-height:1.3;font-weight:700}
 .sheet-t td{width:24%}
-.watch{white-space:nowrap;color:var(--ink)}
+.watch{display:inline-block;padding:3px 0;white-space:nowrap;color:var(--ink)}
 @media(scripting:none){.watch{display:none}}
 .sheet-t .t-how{width:auto;padding-right:0;color:var(--ink-soft);font-size:1rem}
 .t-gate{border-left:1px solid var(--line)}
@@ -118,7 +118,8 @@ main{overflow-x:clip}
 .k-short .t-gate .marks i{background:linear-gradient(to top,var(--ink) var(--part),#0000 0);rotate:none}
 .k-short .t-gate .marks i:nth-child(5n){visibility:hidden}
 .k-short .t-gate .marks{border-top:2px dotted var(--refused);row-gap:14px}
-.k-never .t-w,.k-short .t-w,.p-races .t-w{color:var(--past)}
+.k-late .t-gate .marks i{opacity:.4}
+.k-never .t-w,.k-short .t-w,.k-late .t-w,.p-races .t-w{color:var(--past)}
 .k-counted .t-w,.p-reserves .t-w{color:var(--held)}
 .k-open .t-w,.p-open .t-w{color:var(--unclear)}
 .ask{display:block;height:34px;color:var(--unclear);font:700 2.5rem/34px var(--sans)}
@@ -172,7 +173,7 @@ main{overflow-x:clip}
 .legend li{display:grid;grid-template-columns:auto 1fr;align-items:baseline;line-height:1.35}
 .legend .num{border-color:var(--on-desk);color:var(--on-desk)}
 .code{overflow-x:auto;container-type:inline-size;align-self:start;background:var(--paper);color:var(--ink);font:.9375rem/1.4 var(--mono);box-shadow:0 14px 30px rgb(0 0 0/.25);scrollbar-color:var(--ink-soft) var(--ledger)}
-.code ol{display:grid;grid-template-columns:max-content max-content minmax(210px,1fr);width:max-content;min-width:100%;padding:16px 30px;background:radial-gradient(circle,var(--desk) 4.5px,#0000 5px) left 0 top 0/30px 32px repeat-y,radial-gradient(circle,var(--desk) 4.5px,#0000 5px) right 0 top 0/30px 32px repeat-y}
+.code ol{display:grid;grid-template-columns:max-content max-content minmax(0,1fr);padding:16px 30px;background:radial-gradient(circle,var(--desk) 4.5px,#0000 5px) left 0 top 0/30px 32px repeat-y,radial-gradient(circle,var(--desk) 4.5px,#0000 5px) right 0 top 0/30px 32px repeat-y}
 .code li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;min-height:32px;color:var(--ink-soft)}
 .code li:nth-child(4n+3),.code li:nth-child(4n+4){background:#e3ecdf}
 .by{display:flex;justify-content:flex-end;min-width:36px;padding-left:8px}
@@ -182,8 +183,17 @@ main{overflow-x:clip}
 .code .on code{box-shadow:inset 4px 0 var(--past)}
 .code em{width:0;min-width:100%;padding:4px 14px 4px 0;color:var(--past);font:600 1rem/1.3 var(--sans)}
 .code li:not(.on) em{color:var(--ink-soft);font-weight:400}
+@container (max-width:640px){
+.code ol{display:block;width:auto;min-width:0;padding-inline:20px 8px;background-size:20px 32px,0 0;font-size:.8125rem}
+.code li{grid-template-columns:auto minmax(0,1fr);padding-left:8px}
+.code code{grid-row:1;grid-column:1/-1;padding:4px 0}
+.code .on code{margin-left:-8px;padding-left:8px}
+.by{grid-row:2;min-width:0;padding:0}
+.code .num{margin:0 6px 6px 0}
+.code em{grid-row:2;width:auto;min-width:0;padding:0 8px 8px 0;font-size:.9375rem}
+}
 .next{margin-top:22px}
-.next p{max-width:62ch;font-weight:600}
+.next p,p.next{max-width:62ch;font-weight:600}
 pre{margin-top:12px;padding:16px 18px;overflow-x:auto;background:var(--desk-2);color:var(--on-desk);font:.9375rem/1.6 var(--mono);scrollbar-color:var(--on-desk-soft) var(--desk-2)}
 
 /* 3. The replay, on ledger paper */
@@ -295,7 +305,8 @@ input+.unit{padding:0 12px 0 0}
 .book .v,.book thead th:last-child{padding-right:0}
 .v{font-size:.9375rem}
 .book .row-more td{padding:4px 0 10px}
-summary{width:max-content;max-width:100%;padding:6px 0;color:var(--ink-soft);cursor:pointer}
+.row-more details{width:0;min-width:100%}
+summary{width:fit-content;max-width:100%;padding:6px 0;color:var(--ink-soft);cursor:pointer}
 summary::marker{color:var(--ink)}
 summary:hover{color:var(--ink)}
 .more{max-width:78ch;padding:4px 0 18px}
@@ -394,8 +405,6 @@ body{font-size:16px}
 .stamps div{grid-template-columns:minmax(0,1fr);gap:14px}
 .stamps .stamp span{font-size:1.375rem}
 .next pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.code ol{grid-template-columns:max-content max-content 0;padding-inline:20px;background-size:20px 32px,20px 32px}
-.code em{position:sticky;left:26px;grid-column:1/-1;width:calc(100cqw - 52px);min-width:0;padding:0 0 8px;font-size:.9375rem}
 }
 @media screen and (max-width:560px){
 .book tr{grid-template-columns:repeat(3,minmax(0,1fr))}

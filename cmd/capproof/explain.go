@@ -85,7 +85,10 @@ func room(r result) int {
 // about says what a test does, with the numbers of this run.
 func about(r result) string {
 	word, s := noun(r), splitCalls(r)
-	inTurn := count(r.Sent, word) + ", one after the other."
+	inTurn := count(s.wave, word) + ", one after the other."
+	if s.late > 0 {
+		inTurn = fmt.Sprintf("%s, one after the other, and %d more after a wait of %s.", count(s.wave, word), s.late, after(s.gap))
+	}
 	switch r.ID {
 	case "burst", "burst-stream":
 		text := count(s.wave, word) + " in the same moment."
@@ -94,7 +97,7 @@ func about(r result) string {
 		}
 		return text
 	case "sequential":
-		return inTurn + " Nothing goes wrong here, so this is the easiest test."
+		return inTurn + " No trick here: this is the easiest test."
 	case "disconnect":
 		return inTurn + " The client leaves each one after the first byte, while the provider goes on and bills the whole answer."
 	case "no-usage":
@@ -234,7 +237,10 @@ func refusals(r result) string {
 		}
 	}
 	failed := r.Sent - r.Admitted - r.Refused
+	s := splitCalls(r)
 	switch {
+	case s.late > 0 && s.lateBilled == 0 && r.Refused == s.late && later == s.late:
+		return fmt.Sprintf(" The %s after a wait of %s %s refused.", count(s.late, noun(r)), after(s.gap), verb(s.late))
 	case r.Refused == 0 && failed > 0:
 		return fmt.Sprintf(" None was refused, but %d failed for another reason.", failed)
 	case r.Refused == 0:

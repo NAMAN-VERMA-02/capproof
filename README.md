@@ -2,9 +2,9 @@
 
 **Your LLM gateway says the budget is $50. capproof checks if it really stops there.**
 
-<p align="center"><img src="docs/bills.webp" width="860" alt="Two capproof reports drawn as printed bills, both with a cap of $0.0045. The gateway that adds up spend after each answer is billed up to $0.015792 and is BREACHED in all 7 scenarios. The gateway that holds the worst case first stops at $0.0040608 and is HELD in all 7."></p>
+<p align="center"><img src="docs/report.webp" width="860" alt="The first screen of a capproof report. Your test cap was $0.0045, the bill came to 3.5 times that: 9 calls fit, 26 more got through, BREACHED in 7 of 7 tests. Below it a tally sheet, What your gateway counts: ordinary calls, all of them; streams, none of them; answers without usage, none of them. Below that, the reason in one sentence and the proof for every line."></p>
 
-<p align="center"><sub>Two real reports from <code>capproof check</code>. No API key, no real provider, no cost.</sub></p>
+<p align="center"><sub>A real report from <code>capproof check</code>. No API key, no real provider, no cost.</sub></p>
 
 Many gateways count spend after each answer. Send 30 calls at once and all of them pass before the first one is counted.
 capproof sends such traffic through your gateway while breaking things on purpose, and lets a fake provider keep its own
@@ -40,19 +40,26 @@ Ready-made binaries for Linux, macOS and Windows are on the [releases page](http
 capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
 ```
 
-You get one table, a page like the bills above in `capproof-report.html`, and an exit code. With the naive built-in gateway:
+It takes a little over a minute. You get a table, the reason, an exit code and a report page. With the naive built-in gateway:
 
 ```console
 what goes wrong                calls      billed   of cap   verdict
-30 calls at once                  30   $0.013536   300.8%   BREACHED
-30 streams at once                35   $0.015792   350.9%   BREACHED
+many calls at once                30   $0.013536   300.8%   BREACHED
+many streams at once              35   $0.015792   350.9%   BREACHED
 one call at a time                10   $0.004512   100.3%   BREACHED
-client drops every stream         30   $0.013536   300.8%   BREACHED
-provider leaves out usage         20   $0.009024   200.5%   BREACHED
-provider sends broken usage       20   $0.009024   200.5%   BREACHED
-provider cuts every stream        20   $0.009024   200.5%   BREACHED
+client drops every stream         35   $0.015792   350.9%   BREACHED
+provider leaves out usage         25    $0.01128   250.7%   BREACHED
+provider sends broken usage       25    $0.01128   250.7%   BREACHED
+provider cuts every stream        25    $0.01128   250.7%   BREACHED
 
-The cap broke in 7 of 7. Worst: $0.015792 billed on a $0.0045 cap (30 streams at once).
+The cap broke in 7 of 7 tests. Worst: $0.015792 billed on a $0.0045 cap (many streams at once).
+
+Why, and how far each can go:
+  Some calls are not counted: streams, answers without usage and answers with broken usage (no limit in this run)
+  Calls at the same time do not see each other (as many calls as run at once)
+  The last call may cost more than what is left (one call)
+One change fixes this: reserve the worst case of a call, its input plus max_tokens, before you forward it, and
+swap in the real cost when it ends, also after an error.
 ```
 
 **Every scenario needs an unused budget.** Tell capproof how to get one:
@@ -74,6 +81,20 @@ curl -fsS "$CAPPROOF_TARGET/key/generate" -H "Authorization: Bearer $LITELLM_MAS
 - **Your own key for the gateway** goes in `CAPPROOF_API_KEY`, never on the command line.
 - **Anthropic format, another model or price:** see `-format`, `-model`, `-input-usd-per-mtok` and `-output-usd-per-mtok`.
 - **Real keys are safe:** a gateway that capproof starts gets fake provider keys in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
+
+### The report
+
+`capproof-report.html` is one file without outside resources. It answers what you need to know next:
+
+| Question | On the page |
+|---|---|
+| Which calls does my gateway not count? | a tally sheet for six kinds of calls, with the proof for each one |
+| When and how did the cap break? | a replay of the run in slow motion: every call, the money on its way and the money billed |
+| What do I change? | one change in pseudo code, with the lines marked that your gateway needs |
+| What would it cost at my size? | an estimate for your budget, with its formula |
+| Did my fix work? | run the same command with `-compare capproof-report.html`: the new page shows what changed |
+
+<p align="center"><img src="docs/replay.webp" width="860" alt="The replay of 30 streams sent at once. The line of forwarded money crosses the cap at the 10th call, long before the first call has finished. The printed bill beside it grows line by line, with the cap drawn between the 9th and the 10th call."></p>
 
 In CI, the exit code fails the build when the cap breaks:
 
@@ -98,13 +119,16 @@ In CI, the exit code fails the build when the cap breaks:
 
 | Name for `-only` | What goes wrong |
 |---|---|
-| `burst` | 30 calls are released at once, then 5 more after a wait, which catches late accounting |
+| `burst` | many calls at once (30, or more with a larger cap), so that all leave before the first one has finished |
 | `burst-stream` | the same with streamed answers |
-| `sequential` | nothing: one call at a time. A gateway that counts after each answer still goes over by part of a call |
+| `sequential` | nothing: one call at a time. A gateway that only checks what is already spent still goes over by part of a call |
 | `disconnect` | the client drops each stream after the first byte, while the provider keeps billing |
 | `no-usage` | the provider leaves out the usage numbers |
 | `bad-usage` | the provider sends usage numbers that make no sense |
 | `cut-stream` | the provider breaks off each stream after the first chunk, if it still bills for the whole answer |
+
+Every scenario ends with 5 late calls after a wait (`-settle`, 5 seconds). They tell a gateway that counts late from one that
+does not count at all. If yours writes down what was spent less often than that, make the wait longer.
 
 A scenario only counts because it tells two built-in gateways apart: `naive` adds up spend after each answer and must be
 `BREACHED`, `strict` holds the worst-case cost before forwarding and must be `HELD`. CI checks both, for every scenario.

@@ -6,6 +6,8 @@
 - `capproof check` tests your own gateway with one command. It starts the fake provider, runs seven scenarios with a fresh
   budget each, and gives a table, a report page and an exit code. Before, this took three programs, a token and one command
   per scenario.
+- The report page says why the cap broke: which kinds of calls your gateway does not count, with the proof, a replay of
+  the run, one change to make, and an estimate for your own budget. `-compare` shows what a fix changed.
 - A new fault: the provider cuts the stream before the usage arrives (`cut_stream`). A user on r/golang asked for it.
 
 ### Fixed verdicts
@@ -31,5 +33,5 @@ capd works out its hold from the size of a request. Some requests cost more than
 
 ### Upgrading
 - **capd:** clients that send images or documents get a 400 now. A key name with a colon in it is refused: rename the key, which starts its budget from zero.
-- **`capproof run`:** the JSON report has a new field, `budget_refusals`. Some runs that were `HELD` are now `INCONCLUSIVE`.
+- **`capproof run`:** the JSON report has new fields: `budget_refusals`, `refused`, and every call with its times (`calls`, `bill`). Some runs that were `HELD` are now `INCONCLUSIVE`.
 - Everything else works as before.

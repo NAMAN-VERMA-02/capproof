@@ -1129,12 +1129,12 @@
   function buildSize(section) {
     const root = section.querySelector(".size-root");
     const size = data.size || {}, kinds = (data.kinds || []).filter(Boolean);
-    const race = clamp(Number(size.race_share) || 0, 0, 1), factor = size.short_factor > 1 ? size.short_factor : 1;
+    const race = clamp(Number(size.race_share) || 0, 0, 1), low = size.short_high > 1 ? size.short_low : 1, factor = size.short_high > 1 ? size.short_high : 1;
     const raceMeasured = size.race_measured ?? (data.tests || []).some((t) => /^burst/.test(t.id) && t.verdict !== "INCONCLUSIVE");
     const named = (state) => kinds.filter((k) => k.state === state);
     const lost = named("never").length ? named("never") : (size.uncounted || []).filter(Boolean).map((name) => ({ name }));
     const lastCall = !!size.last_call && !race;
-    if (!root || !(race || lost.length || factor > 1 || lastCall)) return;
+    if (!root || !(race || lost.length || factor > 1 || lastCall || named("late").length)) return;
 
     // -- what was measured, before any number of the reader --
 
@@ -1145,20 +1145,21 @@
       return list.filter((k) => !streams || !["disconnect", "cut-stream"].includes(testOf(k))).map((k) => k.name);
     };
     const tested = kinds.filter((k) => k.state !== "open").length;
-    const nothingCounted = lost.length > 0 && lost.length === tested;
+    const nothingCounted = !!size.nothing_counted && lost.length === tested;
     const subject = (list) => {
-      const text = list.length === tested && tested > 1 ? "all calls" : listed(names(list), "and") || "calls";
+      const text = list.length === tested && tested > 1 ? "all calls" : names(list).length > 3 ? "most kinds of calls" : listed(names(list), "and") || "calls";
       return text.charAt(0).toUpperCase() + text.slice(1);
     };
     const facts = [
-      lost.length && [`${subject(lost)} were never counted.`, "No budget stops them."],
-      factor > 1 && [`${subject(named("short"))} were counted too low or too late.`, `Your gateway stopped when the bill stood at ${trim(factor, 2)} times the cap.`],
+      lost.length && [`${subject(lost)} were not counted.`, "In this run no budget stopped them."],
+      named("short").length && [`${subject(named("short"))} were counted too low or too late.`, factor > 1 && `Your gateway stopped when the bill stood between ${trim(low, 1)} and ${trim(factor, 1)} times the cap.`],
+      named("late").length && [`${subject(named("late"))} were counted late.`, "All that you send before your gateway has counted gets through. How much that is depends on the delay, so it is not in this estimate."],
       race && ["Calls at the same time were not held back.",
         race > 0.995 ? "In a burst, every call that should have been stopped got through." : `In a burst, ${Math.round(race * 100)}% of the calls that should have been stopped got through.`],
       lastCall && ["The last call got through although it no longer fitted.", "That is at most one more call than your budget allows."],
       !raceMeasured && ["Calls at the same time: not tested in this run.", "They are not in this estimate."],
     ].filter(Boolean);
-    const measured = h("div", { class: "measured" }, facts.map(([lead, rest]) => h("p", {}, h("strong", {}, lead), " " + rest)));
+    const measured = h("div", { class: "measured" }, facts.map(([lead, rest]) => h("p", {}, h("strong", {}, lead), rest ? " " + rest : "")));
 
     // -- the reader's numbers --
 
@@ -1219,13 +1220,13 @@
       const v = Object.fromEntries(fields.map((f) => [f.id, f.now]));
       const share = nothingCounted ? 100 : lost.length ? v.share : 0; // null: not known
       const stops = v.budget * factor; // the bill at which its own count reaches the budget
-      const racePart = race * v.together * v.cost || 0, lastPart = lastCall ? v.cost : 0;
-      const open = share === null || share >= 100;
+      const open = share === null || share >= 100, endless = share >= 100;
+      const racePart = endless ? 0 : race * v.together * v.cost || 0, lastPart = lastCall && !endless ? v.cost : 0;
       const lostPart = open ? 0 : stops / (1 - share / 100) - stops;
       const whole = stops + racePart + lastPart + lostPart, budget = usd(v.budget);
       parts = [
         { v: v.budget, fill: FITS, text: `${budget} your budget` },
-        factor > 1 && { v: stops - v.budget, fill: PAST, text: `+ ${usd(stops - v.budget)} counted too low or too late` },
+        factor > 1 && { v: stops - v.budget, fill: PAST, text: `+ ${usd(v.budget * (low - 1))} to ${usd(stops - v.budget)} counted too low or too late` },
         racePart > 0 && { v: racePart, fill: PAST, text: `+ ${usd(racePart)} for calls at the same time` },
         lastPart > 0 && { v: lastPart, fill: PAST, text: `+ ${usd(lastPart)} for one more call` },
         lostPart > 0 && { v: lostPart, fill: PAST, soft: true, text: `+ ${usd(lostPart)} for calls it does not count` },
@@ -1237,12 +1238,13 @@
         sum.replaceChildren(`Your ${budget} budget lets through `, strong(usd(whole)), ", and on top of that ", strong("every call it does not count"), ". How many are those? Fill in the share.");
       } else if (open) sum.replaceChildren(strong("Nothing stops the bill."), ` Your gateway counts none of these calls, so it never reaches the ${budget}.`);
       else if (whole === v.budget) sum.replaceChildren("With these numbers your ", strong(budget), " budget holds.");
+      else if (factor > 1) sum.replaceChildren(`Your ${budget} budget would end as a bill of about `, strong(`${usd(whole - (stops - v.budget * low) / (1 - share / 100))} to ${usd(whole)}`), ".");
       else sum.replaceChildren(`Your ${budget} budget would end as a bill of ${lastPart && whole === stops + lastPart ? "at most" : "about"} `, strong(usd(whole)), ".");
       chart.setAttribute("aria-label", parts.map((p) => p.text).join(", "));
       const from = factor > 1 ? `${usd(stops)}` : budget;
       how.replaceChildren(...[
-        factor > 1 && `Counted too low or too late: ${budget} × ${trim(factor, 2)}, the bill at which your gateway stopped in the test, divided by the cap = ${usd(stops)}.`,
-        race && `Calls at the same time: ${v.together} calls × ${usd(v.cost)} × ${trim(race * 100, 1)}%, the share that got through in the test = ${usd(racePart)}.`,
+        factor > 1 && `Counted too low or too late: ${budget} × ${trim(low, 2)} to ${trim(factor, 2)}. That is the bill divided by the cap: at the first number your gateway still let a call through, at the second it stopped. It holds if the reason is a wrong price. If your gateway only counts late, the extra amount does not grow with the budget.`,
+        racePart > 0 && `Calls at the same time: ${v.together} call${v.together === 1 ? "" : "s"} × ${usd(v.cost)} × ${trim(race * 100, 1)}%, the share that got through in the test = ${usd(racePart)}.`,
         lostPart > 0 && `Calls it does not count: ${from} ÷ (100% − ${trim(share, 2)}%) − ${from} = ${usd(lostPart)}. The gateway stops only when the calls it does count reach the budget.`,
         "This is an estimate. It assumes that your gateway behaves at your size as it did in this test.",
       ].filter(Boolean).map((text) => h("p", { class: "size-how" }, text)));

@@ -39,6 +39,7 @@ type view struct {
 	Price      *price     `json:"price,omitempty"` // nil when the calls were not all of one size
 	Times      string     `json:"times"`           // the highest bill, as "3.5 times" the cap; empty when it is near or below
 	File       string     `json:"file"`            // name of the page, for the next command
+	Lead       string     `json:"lead"`            // why the cap broke, in short sentences
 	Next       string     `json:"next"`
 	Command    string     `json:"command"`
 	Tests      []test     `json:"tests"`
@@ -48,7 +49,7 @@ type view struct {
 type kind struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
-	State string `json:"state"` // counted, never, short or open
+	State string `json:"state"` // counted, loose, late, short, never or open
 	Proof string `json:"proof"`
 	Test  string `json:"test"` // the name of the test that shows it
 }
@@ -90,6 +91,7 @@ type test struct {
 	Reached    int64    `json:"reached"` // calls that reached the provider
 	Past       int      `json:"past"`    // calls that no longer fitted
 	Sent       int      `json:"sent"`
+	Wave       int      `json:"wave"`    // calls sent before the wait
 	Refused    int      `json:"refused"` // turned away in a way that may be about the budget
 	Failed     int      `json:"failed"`  // any other call without a good answer
 	CallCost   float64  `json:"call_cost"`
@@ -154,10 +156,13 @@ type size4you struct {
 	RaceMeasured bool    `json:"race_measured"`
 	// Uncounted names the kinds of calls that are never counted.
 	Uncounted []string `json:"uncounted"`
-	// ShortFactor is how many times the cap was billed before a gateway that counts too
-	// little refused calls, or 0.
-	ShortFactor float64 `json:"short_factor"`
-	LastCall    bool    `json:"last_call"` // one call more than fits gets through
+	// NothingCounted is set when not even ordinary calls are counted.
+	NothingCounted bool `json:"nothing_counted"`
+	// A gateway that counts too low began to refuse when the bill stood between these two
+	// multiples of the cap. Both are 0 when that was not measured.
+	ShortLow  float64 `json:"short_low"`
+	ShortHigh float64 `json:"short_high"`
+	LastCall  bool    `json:"last_call"` // one call more than fits gets through
 }
 
 func usd(p money.Pico) float64 { return p.USD() }
@@ -176,7 +181,7 @@ func newView(rep *checkReport) *view {
 		v.Cap = usd(r.Cap)
 		t := test{
 			ID: r.ID, Name: r.Name, Verdict: r.Verdict, Story: story(r), Billed: usd(r.Billed), BilledText: r.Billed.String(), Pct: r.UsablePct,
-			Fits: r.CallsCapAllows, Reached: r.Provider.Requests, Sent: r.Sent, Refused: r.Refused, Failed: r.Sent - r.Admitted - r.Refused, About: about(r), CallCost: usd(r.CallCost),
+			Fits: r.CallsCapAllows, Reached: r.Provider.Requests, Sent: r.Sent, Wave: splitCalls(r).wave, Refused: r.Refused, Failed: r.Sent - r.Admitted - r.Refused, About: about(r), CallCost: usd(r.CallCost),
 			CapAt: r.CapReachedMS, Before: rep.earlier(r.ID),
 			// Lists start empty and not nil: report.js loops over them, and null has no length.
 			Calls: []sent{}, Bill: []billed{}, Answers: []answer{},
@@ -215,6 +220,7 @@ func newView(rep *checkReport) *view {
 	}
 	v.Kinds, v.Parallel, v.Causes = kinds(rep.Results), together(rep.Results), causes(rep.Results)
 	v.Code, v.Price, v.Size = codeFor(v.Causes), priceOf(rep.Results), yourSize(rep.Results)
+	v.Lead = lead(rep.Results)
 	v.next(cmp.Or(rep.file, "capproof-report.html"))
 	return v
 }
@@ -232,7 +238,7 @@ func (v *view) next(file string) {
 	case runner.Held:
 		v.Next = "After the next change to your gateway, run your command again with this page to compare with. The new page shows if anything got worse."
 	default:
-		v.Next, v.Command = "Then run your command again.", "capproof check ..."
+		v.Next, v.Command = "Then run your command again.", ""
 	}
 }
 

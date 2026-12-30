@@ -98,6 +98,7 @@ type Report struct {
 	StartedAt       time.Time         `json:"started_at"`
 	DurationMS      int64             `json:"duration_ms"`
 	Concurrency     int               `json:"concurrency"`
+	FirstWave       int               `json:"first_wave"` // calls sent before the settle wait
 	CapReachedMS    *float64          `json:"cap_reached_ms,omitempty"`
 	Calls           []Call            `json:"calls,omitempty"`
 	Bill            []Billed          `json:"bill,omitempty"`
@@ -237,7 +238,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		headers: buildHeaders(o),
 		r: &Report{
 			Scenario: o.Scenario, Target: o.Target, Format: o.Format, Model: o.Model, Stream: o.Stream,
-			RunID: o.RunID, Concurrency: o.Concurrency, Cap: o.Cap, CapUSD: o.Cap.USD(),
+			RunID: o.RunID, Concurrency: o.Concurrency, FirstWave: o.Requests, Cap: o.Cap, CapUSD: o.Cap.USD(),
 			Statuses: map[string]int{}, Samples: map[string]string{},
 			StartedAt: time.Now().UTC(),
 		},

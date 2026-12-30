@@ -17,9 +17,11 @@ import (
 
 // States of a kind of call.
 const (
-	counted = "counted" // refused once finished calls had used up the cap
-	never   = "never"   // more went through, and none was refused
-	short   = "short"   // more went through, and later ones were refused
+	counted = "counted" // refused as soon as finished calls had used up the cap
+	loose   = "loose"   // refused, but so far past the cap that the price is not shown
+	late    = "late"    // more went through, and after a wait none did
+	short   = "short"   // more went through, then they were refused: too low or too late
+	never   = "never"   // more went through, also after a wait, and none was refused
 	open    = "open"    // this run does not show it
 )
 
@@ -30,7 +32,7 @@ var kindsOfCalls = []struct {
 }{
 	{"calls", "ordinary calls", []string{"sequential", "burst"}},
 	{"streams", "streams", []string{"burst-stream"}},
-	{"dropped", "streams the client leaves", []string{"disconnect"}},
+	{"dropped", "streams the client drops", []string{"disconnect"}},
 	{"no-usage", "answers without usage", []string{"no-usage"}},
 	{"bad-usage", "answers with broken usage", []string{"bad-usage"}},
 	{"cut", "streams the provider cuts", []string{"cut-stream"}},
@@ -65,7 +67,7 @@ func kinds(results []result) []kind {
 			switch {
 			case got == nil, got.State == open && e.state != open, got.State == counted && (e.state == never || e.state == short):
 				got = this
-			case got.State == never && e.state == counted:
+			case got.State == never && e.state == loose:
 				got.State = short
 				got.Proof += fmt.Sprintf(" In “%s” later ones were refused.", r.Name)
 			}
@@ -81,16 +83,13 @@ func kinds(results []result) []kind {
 // the second part of a burst, that is sent after a wait.
 type split struct {
 	billed           map[int]bool
-	wave             int // calls that were sent at once, in a burst
+	wave             int // calls sent before the wait; in a burst they came at once
 	late, lateBilled int
 	gap              float64 // from the end of the last earlier call to the first late one
 }
 
 func splitCalls(r result) split {
-	s := split{billed: map[int]bool{}, wave: r.Concurrency}
-	if s.wave == 0 { // a report of an older version
-		s.wave = r.Sent
-	}
+	s := split{billed: map[int]bool{}, wave: cmp.Or(r.FirstWave, r.Sent)} // the second for a report without it
 	var end float64
 	for _, b := range r.Bill {
 		if b.Seq < s.wave {
@@ -124,53 +123,62 @@ func evidenceOf(r result) evidence {
 	case len(r.Bill) == 0:
 		return evidence{state: open, proof: "The cap broke, but this run has no itemised bill that shows why."}
 	}
-	past := 0
-	for _, b := range r.Bill {
+	past, noticed := 0, 0.0 // noticed is the largest share of the price that fits what happened
+	for i, b := range r.Bill {
 		if b.Past == runner.Uncounted {
 			past++
+			noticed = r.Cap.USD() / finishedBefore(r, i).USD()
 		}
 	}
 	finished, at := usedUp(r)
-	turned, firstRefused, lastPast := 0, math.Inf(1), 0.0
+	turned, turnedEarly, firstRefused, lastPast := 0, 0, math.Inf(1), 0.0
 	s := splitCalls(r)
 	for _, c := range r.Calls {
 		switch {
+		case c.SentMS+runner.ClockSlack < at:
 		case s.billed[c.Seq]:
-			if c.SentMS+runner.ClockSlack >= at {
-				lastPast = max(lastPast, c.SentMS)
-			}
-		case runner.IsRefusal(c.Status) && c.SentMS+runner.ClockSlack >= at:
+			lastPast = max(lastPast, c.SentMS)
+		case runner.IsRefusal(c.Status):
 			turned++
 			firstRefused = min(firstRefused, c.SentMS)
+			if c.Seq < s.wave {
+				turnedEarly++
+			}
 		}
 	}
 	burst, named := r.Scenario == runner.Burst, r.BudgetRefusals > 0
 	wait := after(s.gap) + " after the last one had ended"
+	atMost := fmt.Sprintf(" If they count at all, then at less than %.0f%% of the price.", math.Ceil(noticed*100))
 
 	switch {
 	case past > 0 && burst && turned > 0:
 		return evidence{short, fmt.Sprintf("%d more %s went through %s, %s refused.", past, plural(past, word), wait, was(turned)), past}
 	case past > 0 && burst:
-		return evidence{never, fmt.Sprintf("%d more %s went through %s, and none was refused.", past, plural(past, word), wait), past}
+		return evidence{never, fmt.Sprintf("%d more %s went through %s, and none was refused.", past, plural(past, word), wait) + atMost, past}
 	case past > 0:
-		text := fmt.Sprintf("%d finished %s had used up the cap. %d more went through", finished, plural(finished, word), past)
-		if turned == 0 {
-			return evidence{never, text + ", and none was refused.", past}
+		text := fmt.Sprintf("%d finished %s had used up the cap. ", finished, plural(finished, word))
+		switch {
+		case turned == 0 && s.lateBilled > 0 && past > s.lateBilled:
+			return evidence{never, text + fmt.Sprintf("%d more went through, and %d after a wait of %s. None was refused.", past-s.lateBilled, s.lateBilled, after(s.gap)) + atMost, past}
+		case turned == 0:
+			return evidence{never, text + fmt.Sprintf("%d more went through, and none was refused.", past) + atMost, past}
+		case turnedEarly == 0 && s.lateBilled == 0 && named:
+			return evidence{late, text + fmt.Sprintf("%d more went through. After a wait of %s, %s refused.", past, after(s.gap), was(turned)), past}
 		}
 		then := " and "
 		if firstRefused > lastPast {
 			then = ", then "
 		}
-		text += then + was(turned) + " refused."
+		text += fmt.Sprintf("%d more went through%s%s refused.", past, then, was(turned))
 		if !named {
 			text += " No refusal named a budget, so a rate limit may have stopped them."
 		}
 		return evidence{short, text, past}
 	case turned > 0 && !named:
-		return evidence{state: open, proof: fmt.Sprintf("Finished %ss had used up the cap and %s refused, but no refusal named a budget. It may be a rate limit.", word, count(turned, word)+" "+verb(turned))}
+		return evidence{state: open, proof: fmt.Sprintf("Finished %ss had used up the cap and %s %s refused, but no refusal named a budget. It may be a rate limit.", word, count(turned, word), verb(turned))}
 	case turned > 0 && burst:
-		return evidence{state: counted, proof: fmt.Sprintf("The %s refused, %s. By then %s the cap was billed, so this does not show if they count at the full price.",
-			lateOnes(turned, word)+" "+verb(turned), wait, times(r.UsablePct))}
+		return evidence{state: loose, proof: fmt.Sprintf("The %s %s refused, %s. By then %s the cap was billed, so this does not show if they count at the full price.",
+			lateOnes(turned, word), verb(turned), wait, times(r.UsablePct))}
 	case turned > 0:
 		return evidence{state: counted, proof: fmt.Sprintf("%d finished %s had used up the cap. %s refused.", finished, plural(finished, word), theNext(turned))}
 	}
@@ -187,6 +195,23 @@ func evidenceOf(r result) evidence {
 			count(held, word), after(s.gap), s.lateBilled), s.lateBilled}
 	}
 	return evidence{state: open, proof: fmt.Sprintf("No %s was sent after finished %ss had used up the cap.", word, word)}
+}
+
+// finishedBefore is the bill of all calls that had finished when the i-th one was sent.
+func finishedBefore(r result, i int) money.Pico {
+	decided := r.Bill[i].StartMS
+	for _, c := range r.Calls {
+		if c.Seq == r.Bill[i].Seq {
+			decided = c.SentMS
+		}
+	}
+	var sum money.Pico
+	for _, b := range r.Bill[:i] {
+		if b.EndMS <= decided+runner.ClockSlack {
+			sum = money.Add(sum, b.Cost)
+		}
+	}
+	return sum
 }
 
 // usedUp says how many finished calls had used up the cap, and when.
@@ -211,6 +236,17 @@ func together(results []result) parallel {
 		}
 		if this := parallelOf(r); best.Test == "" || rank[this.State] > rank[best.State] {
 			best = this
+		}
+	}
+	for _, r := range results { // calls can overlap in other tests too
+		n := 0
+		for _, b := range r.Bill {
+			if b.Past == runner.InFlight {
+				n++
+			}
+		}
+		if best.Test == "" && n > 0 && r.Verdict == runner.Breached && r.Provider.MaxInFlight > 1 {
+			best = parallel{"races", fmt.Sprintf("%s went through while earlier ones were still open.", count(n, noun(r))), r.Name}
 		}
 	}
 	return best
@@ -257,12 +293,16 @@ func parallelOf(r result) parallel {
 // weaknesses lists every way past the cap, the one that can run furthest first.
 var weaknesses = []cause{
 	{
-		ID: "uncounted", Title: "Some calls are never counted", Reach: "no limit",
-		Meaning: "When these had used up the cap, more of them went through and none was refused. As long as they come, no budget stops them: %s.",
+		ID: "uncounted", Title: "Some calls are not counted", Reach: "no limit in this run",
+		Meaning: "When these had used up the cap, more of them went through, also after a wait of %s, and none was refused: %s. If your gateway needs longer than that to write down what was spent, run the test again with a longer -settle.",
 	},
 	{
-		ID: "counted_short", Title: "Some calls count too little or too late", Reach: "until its own count reaches the cap",
-		Meaning: "Finished calls had used up the cap, but the gateway only noticed later. Compare the prices it uses with the ones below, and check when it writes a call down: %s.",
+		ID: "counted_short", Title: "Some calls count too low or too late", Reach: "until its own count reaches the cap",
+		Meaning: "Finished calls had used up the cap, but the gateway noticed only some calls later: %s. Compare its prices with the ones shown above, and check when it writes a call down.",
+	},
+	{
+		ID: "counted_late", Title: "Some calls are counted late", Reach: "all calls that you send until it has counted",
+		Meaning: "Finished calls had used up the cap and more went through. After a wait of %s they were refused, so the gateway does count them, but not when they end: %s.",
 	},
 	{
 		ID: runner.InFlight, Title: "Calls at the same time do not see each other", Reach: "as many calls as run at once",
@@ -288,11 +328,7 @@ func causes(results []result) []cause {
 		found[id].Calls += calls
 		found[id].Tests = append(found[id].Tests, r.Name)
 	}
-	states := kinds(results)
-	var names = map[string][]string{}
-	for _, k := range states {
-		names[k.State] = append(names[k.State], k.Name)
-	}
+	states, wait := kinds(results), 0.0
 	for _, r := range results {
 		if r.Verdict == runner.Inconclusive {
 			continue
@@ -311,11 +347,14 @@ func causes(results []result) []cause {
 			}
 			n[past]++
 		}
-		uncounted := "uncounted"
-		if e.state == short || slices.ContainsFunc(states, func(k kind) bool { return k.State == short && k.Test == r.Name }) {
+		uncounted := map[string]string{late: "counted_late", short: "counted_short"}[e.state]
+		if slices.ContainsFunc(states, func(k kind) bool { return k.State == short && k.Test == r.Name }) {
 			uncounted = "counted_short"
 		}
-		add(uncounted, r, e.past)
+		if e.past > 0 {
+			wait = max(wait, s.gap)
+		}
+		add(cmp.Or(uncounted, "uncounted"), r, e.past)
 		add(runner.InFlight, r, n[runner.InFlight])
 		add(runner.LastCall, r, n[runner.LastCall])
 	}
@@ -328,11 +367,13 @@ func causes(results []result) []cause {
 		w.Calls, w.Tests = c.Calls, c.Tests
 		switch w.ID {
 		case "uncounted":
-			w.Meaning = fmt.Sprintf(w.Meaning, strings.Join(names[never], ", "))
+			w.Meaning = fmt.Sprintf(w.Meaning, after(wait), listed(states, never))
+		case "counted_late":
+			w.Meaning = fmt.Sprintf(w.Meaning, after(wait), listed(states, late))
 		case "counted_short":
-			w.Meaning = fmt.Sprintf(w.Meaning, strings.Join(names[short], ", "))
-			if factor := shortFactor(results); factor > 0 {
-				w.Meaning += fmt.Sprintf(" It stopped at %s the cap.", times(factor*100))
+			w.Meaning = fmt.Sprintf(w.Meaning, listed(states, short))
+			if low, high := shortRange(results); high > 0 {
+				w.Meaning += fmt.Sprintf(" It stopped between %.1f and %.1f times the cap.", low, high)
 			}
 		}
 		out = append(out, w)
@@ -340,24 +381,85 @@ func causes(results []result) []cause {
 	return out
 }
 
-// shortFactor is how many times the cap was billed when a gateway that counts too little
-// began to refuse, or 0. A burst does not show it, since its calls race as well.
-func shortFactor(results []result) float64 {
-	factor := 0.0
-	for _, r := range results {
-		if r.Scenario != runner.Burst && evidenceOf(r).state == short {
-			factor = max(factor, math.Round(r.UsablePct/10)/10)
+// listed names the kinds of calls in one state. Streams that are dropped or cut are
+// streams, so they are not named again.
+func listed(all []kind, state string) string {
+	var names []string
+	streams := slices.ContainsFunc(all, func(k kind) bool { return k.ID == "streams" && k.State == state })
+	for _, k := range all {
+		if k.State == state && !(streams && (k.ID == "dropped" || k.ID == "cut")) {
+			names = append(names, k.Name)
 		}
 	}
-	return factor
+	if n := len(names); n > 1 {
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return strings.Join(names, "")
+}
+
+// briefly is listed for places with little room.
+func briefly(all []kind, state string) string {
+	n := 0
+	for _, k := range all {
+		if k.State == state {
+			n++
+		}
+	}
+	if names := listed(all, state); n < 4 || strings.Count(names, ",") < 2 {
+		return names
+	}
+	return "most kinds of calls"
+}
+
+// shortRange is how many times the cap was billed when a gateway that counts too low
+// began to refuse: at the first number it did not stop yet, at the second it did. Only
+// tests without overlapping calls show it.
+func shortRange(results []result) (low, high float64) {
+	for _, id := range []string{"sequential", "no-usage", "bad-usage", "cut-stream"} {
+		r := byID(results, id)
+		if r == nil || evidenceOf(*r).state != short || r.Provider.MaxInFlight > 1 {
+			continue
+		}
+		last := len(r.Bill) - 1
+		return finishedBefore(*r, last).USD() / r.Cap.USD(), r.Billed.USD() / r.Cap.USD()
+	}
+	return 0, 0
+}
+
+// lead says in two or three short sentences why the cap broke.
+func lead(results []result) string {
+	all, found := kinds(results), causes(results)
+	has := func(id string) bool { return slices.ContainsFunc(found, func(c cause) bool { return c.ID == id }) }
+	var s []string
+	if names := briefly(all, never); names != "" {
+		s = append(s, "does not count "+names)
+	}
+	if names := briefly(all, short); names != "" {
+		s = append(s, "counts "+names+" too low or too late")
+	}
+	if names := briefly(all, late); names != "" {
+		s = append(s, "counts "+names+" too late")
+	}
+	if has(runner.InFlight) {
+		s = append(s, "does not hold back calls that run at the same time")
+	}
+	if len(s) == 0 && has(runner.LastCall) {
+		s = append(s, "lets one more call through when it no longer fits")
+	}
+	for i := range s {
+		s[i] = map[bool]string{true: "Your gateway ", false: "It "}[i == 0] + s[i] + "."
+	}
+	return strings.Join(s, " ")
 }
 
 // yourSize takes from the bills what the estimate for another budget needs.
 func yourSize(results []result) size4you {
-	size := size4you{Uncounted: []string{}, ShortFactor: shortFactor(results)}
+	size := size4you{Uncounted: []string{}}
+	size.ShortLow, size.ShortHigh = shortRange(results)
 	for _, k := range kinds(results) {
 		if k.State == never {
 			size.Uncounted = append(size.Uncounted, k.Name)
+			size.NothingCounted = size.NothingCounted || k.ID == "calls"
 		}
 	}
 	size.LastCall = slices.ContainsFunc(causes(results), func(c cause) bool { return c.ID == runner.LastCall })
@@ -386,21 +488,25 @@ var fix = []codeLine{
 	{"      + n * max_tokens * out_price", "n is the number of answers. Set max_tokens if the client did not.", nil},
 	{"worst = worst * (1 + own_retries)", "Every retry of yours can be billed as well.", nil},
 	{"atomic:", "One step for all instances, for example in the database.", []string{runner.InFlight}},
-	{"    if spent + reserved + worst > cap: refuse", "Check what this call can cost, not only what is spent.", []string{runner.InFlight, runner.LastCall}},
-	{"    reserved += worst", "The next call sees this one before it is billed.", []string{runner.InFlight}},
-	{"    remember(call, worst, now + time_limit)", "If this process dies, a reservation past its limit counts as spent.", nil},
+	{"  if spent + reserved + worst > cap:", "Check what this call can cost, not only what is spent.", []string{runner.InFlight, runner.LastCall}},
+	{"    refuse", "", nil},
+	{"  reserved += worst", "The next call sees this one before it is billed.", []string{runner.InFlight}},
+	{"  remember(call, worst, deadline)", "If this process dies, a clean-up job runs the last block after the deadline, with cost = worst.", nil},
 	{"", "", nil},
-	{"cost = worst", "Unless the provider says otherwise.", []string{"uncounted", "counted_short"}},
+	{"cost = worst", "Until something better is known.", []string{"uncounted", "counted_short"}},
 	{"try:", "", nil},
-	{"    answer = forward(call)", "Ask for usage in streams, and read a stream to its end.", nil},
-	{"    if provider_refused(answer): cost = 0", "Only a clear refusal is free. A timeout is not.", nil},
-	{"    elif usage_is_complete(answer):", "Missing, broken or cut off: the worst case stays.", []string{"uncounted"}},
-	{"        cost = price(usage) + worst_of_failed_tries", "At the prices of the provider, cached tokens too.", []string{"counted_short"}},
+	{"  answer = forward(call)", "Ask for usage in streams, and read a stream to its end.", nil},
+	{"  if provider_refused(answer):", "Only a clear refusal is free. A timeout is not.", nil},
+	{"    cost = worst_of_failed_tries", "Tries before this one may have been billed.", nil},
+	{"  elif usage_is_complete(answer):", "Missing, broken or cut off: the worst case stays.", []string{"uncounted"}},
+	{"    cost = price(usage)", "At the prices of the provider, cached tokens too.", []string{"counted_short"}},
+	{"         + worst_of_failed_tries", "", nil},
 	{"finally:", "Always: also after an error, or when the client has left.", []string{"uncounted"}},
-	{"    atomic:", "Now, and not in a later batch.", []string{"counted_short"}},
-	{"        if still_remembered(call):", "Its time limit may have settled it already.", nil},
-	{"            reserved -= worst", "", nil},
-	{"            spent += cost", "", nil},
+	{"  atomic:", "Now, and not in a later batch.", []string{"counted_short", "counted_late"}},
+	{"    if remembered(call):", "Settle every call once, here or in the clean-up job.", nil},
+	{"      forget(call)", "", nil},
+	{"      reserved -= worst", "", nil},
+	{"      spent += cost", "", nil},
 }
 
 func codeFor(found []cause) []codeLine {

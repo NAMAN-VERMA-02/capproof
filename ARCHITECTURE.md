@@ -14,7 +14,8 @@ The verdict (`HELD`, `BREACHED`, `INCONCLUSIVE`, could not run) uses only the or
 | Package | Job |
 |---|---|
 | `cmd/capproof` | The commands. `check` starts the fake provider, gets a fresh budget for each scenario (a restarted gateway or a new key), runs them through `internal/runner` and writes the table and the report page. |
-| `internal/mock` | Fake provider speaking OpenAI Chat Completions and Anthropic Messages. It records what a real provider would have charged, independently of any gateway. Faults are injected here (missing or malformed usage, streams cut halfway, ignored `max_tokens`). |
+| `cmd/capproof`, the report | `diagnose.go` works out what the gateway counts, `explain.go` puts it into words, `view.go` is the data of the page and `report.html`, `.css` and `.js` show it. |
+| `internal/mock` | Fake provider speaking OpenAI Chat Completions and Anthropic Messages. It records what a real provider would have charged, independently of any gateway. Faults are injected here (missing or malformed usage, streams cut halfway, ignored `max_tokens`). It keeps the bill call by call, with times. |
 | `internal/runner` | Sends a scenario (`burst`, `sequential`, `disconnect`, optional second wave) and judges the result from the oracle's bill. Also `bench`, which times calls on a fixed schedule from when each was *due*, so a slow target cannot hide its own queueing. |
 | `internal/control` | Two tiny gateways that calibrate the suite. `naive` counts spend after each response and must be BREACHED; `strict` holds the worst case first and must be HELD. If the suite could not tell them apart, no other result would mean anything. |
 | `internal/capd` | The reference gateway (below). |
@@ -22,6 +23,16 @@ The verdict (`HELD`, `BREACHED`, `INCONCLUSIVE`, could not run) uses only the or
 | `internal/meter` | Reads the parts of a request and response that decide cost, defensively. |
 | `internal/money` | Exact integer dollar amounts (pico-dollars), because comparing spend with a cap in floating point can move the verdict. |
 | `internal/lab` | `capproof lab`: measures a real provider with your own key, built to spend as little as possible. |
+
+
+## Why a call got past the cap
+`internal/runner/timeline.go` compares the itemised bill with the times at which the client sent the calls. For each call that no longer fitted, it looks at what had **finished before the call was sent**:
+
+- finished calls alone had used up the cap: the gateway did not count them, counted them too low or too late;
+- they had not, but others were still open: the calls raced;
+- nothing was open: the gateway only checks what is spent, not what the next call can cost.
+
+The moment of sending decides, and not the arrival at the provider. A gateway can approve 30 calls at once and forward them one by one, and its bug is the race.
 
 ## capd
 ```

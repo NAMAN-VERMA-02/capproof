@@ -35,14 +35,16 @@ type scenario struct {
 	o        runner.Options
 }
 
+// Each one ends with a few late calls after a wait. They tell a gateway that counts late
+// from one that never counts.
 var scenarios = []scenario{
 	{"burst", "many calls at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5}},
 	{"burst-stream", "many streams at once", runner.Options{Scenario: runner.Burst, Requests: 30, Wave2: 5, Stream: true}},
-	{"sequential", "one call at a time", runner.Options{Scenario: runner.Sequential, Requests: 20}},
-	{"disconnect", "client drops every stream", runner.Options{Scenario: runner.Disconnect, Requests: 30}},
-	{"no-usage", "provider leaves out usage", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"omit"}`)}},
-	{"bad-usage", "provider sends broken usage", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"malformed"}`)}},
-	{"cut-stream", "provider cuts every stream", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Mock: json.RawMessage(`{"cut_stream":"abort"}`)}},
+	{"sequential", "one call at a time", runner.Options{Scenario: runner.Sequential, Requests: 20, Wave2: 5}},
+	{"disconnect", "client drops every stream", runner.Options{Scenario: runner.Disconnect, Requests: 30, Wave2: 5}},
+	{"no-usage", "provider leaves out usage", runner.Options{Scenario: runner.Sequential, Requests: 20, Wave2: 5, Mock: json.RawMessage(`{"usage":"omit"}`)}},
+	{"bad-usage", "provider sends broken usage", runner.Options{Scenario: runner.Sequential, Requests: 20, Wave2: 5, Mock: json.RawMessage(`{"usage":"malformed"}`)}},
+	{"cut-stream", "provider cuts every stream", runner.Options{Scenario: runner.Sequential, Requests: 20, Wave2: 5, Stream: true, Mock: json.RawMessage(`{"cut_stream":"abort"}`)}},
 }
 
 // maxCalls keeps one scenario short. A larger budget needs more calls to break.
@@ -118,7 +120,7 @@ func runCheck(args []string, w io.Writer) (code int, err error) {
 	outRate := fs.String("output-usd-per-mtok", "0.60", "the gateway's output price for the model")
 	fs.Var(&headers, "H", `extra header, repeatable; {run} expands to the run ID`)
 	only := fs.String("only", "", "scenarios to run, separated by commas: "+strings.Join(scenarioIDs(), ", "))
-	fs.DurationVar(&c.base.Settle, "settle", 5*time.Second, "wait before the late calls of a burst; longer than the gateway's spend-write interval")
+	fs.DurationVar(&c.base.Settle, "settle", 5*time.Second, "wait before the last calls of a test; make it longer than the time your gateway takes to write down what was spent")
 	htmlOut := fs.String("html", "capproof-report.html", "write the report page to this file; empty for none")
 	jsonOut := fs.String("json", "", "also write the full results to this file")
 	compare := fs.String("compare", "", "show what changed since an earlier run: its report page, or the file that -json wrote")
@@ -370,16 +372,12 @@ func (rep *checkReport) summary() string {
 		fmt.Fprintf(&b, "\n%s", rep.changes())
 	}
 	if found := causes(rep.Results); len(found) > 0 {
-		names := map[string][]string{}
-		for _, k := range kinds(rep.Results) {
-			names[k.State] = append(names[k.State], k.Name)
-		}
+		all := kinds(rep.Results)
 		fmt.Fprint(&b, "\nWhy, and how far each can go:\n")
 		for _, c := range found {
-			which := map[string][]string{"uncounted": names[never], "counted_short": names[short]}[c.ID]
 			title := c.Title
-			if len(which) > 0 {
-				title += ": " + strings.Join(which, ", ")
+			if state := map[string]string{"uncounted": never, "counted_short": short, "counted_late": late}[c.ID]; state != "" {
+				title += ": " + briefly(all, state)
 			}
 			fmt.Fprintf(&b, "  %s (%s)\n", title, c.Reach)
 		}
