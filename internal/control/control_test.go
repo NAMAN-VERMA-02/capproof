@@ -86,6 +86,10 @@ func TestSuiteTellsControlsApart(t *testing.T) {
 		{"disconnect anthropic", runner.Options{Scenario: runner.Disconnect, Requests: 30, Format: "anthropic"}, runner.Breached},
 		{"usage omitted", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"omit"}`)}, runner.Breached},
 		{"usage malformed", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"malformed"}`)}, runner.Breached},
+		{"stream aborted", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Mock: json.RawMessage(`{"cut_stream":"abort"}`)}, runner.Breached},
+		{"stream aborted anthropic", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Format: "anthropic", Mock: json.RawMessage(`{"cut_stream":"abort"}`)}, runner.Breached},
+		{"stream ends early", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Mock: json.RawMessage(`{"cut_stream":"clean"}`)}, runner.Breached},
+		{"stream ends early anthropic", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Format: "anthropic", Mock: json.RawMessage(`{"cut_stream":"clean"}`)}, runner.Breached},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

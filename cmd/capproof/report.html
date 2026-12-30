@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Verdict}}: capproof report</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+{{$many := gt (len .Tests) 1}}
+{{/* Templates cannot add, so each counted test adds one letter and len gives the number. */}}
+{{$was := ""}}{{$is := ""}}{{$moved := false}}{{$shared := false}}
+{{range .Tests}}{{if .Before}}{{$shared = true}}{{if eq .Before.Verdict "BREACHED"}}{{$was = print $was "x"}}{{end}}{{if eq .Verdict "BREACHED"}}{{$is = print $is "x"}}{{end}}{{if ne .Before.Verdict .Verdict}}{{$moved = true}}{{end}}{{end}}{{end}}
+{{$fit := ""}}{{with .Worst}}{{range .Bill}}{{if not .Past}}{{$fit = print $fit "x"}}{{end}}{{end}}{{end}}
+<header class="answer {{.Verdict}}">
+<p class="who">capproof sent calls through your gateway. A fake provider kept its own bill.</p>
+{{if eq .Verdict "BREACHED"}}<h1><span class="low">Your test cap was {{.CapText}}.</span> <span class="high">The bill came to {{if .Times}}<b>{{.Times}}</b> that{{else}}<b>{{with .Worst}}{{.BilledText}}{{end}}</b>{{end}}.</span></h1>
+{{else if eq .Verdict "HELD"}}<h1><span class="high">Your cap held.</span> <span class="low">It was {{.CapText}}, and no test went past it.</span></h1>
+{{else}}<h1><span class="low">No test broke your test cap of {{.CapText}}.</span> <span class="high">But this is not a pass.</span></h1>
+{{end}}{{with .Worst}}{{if .Fits}}<p class="tiny">The cap is tiny on purpose: it has room for {{.Fits}} call{{if ne .Fits 1}}s{{end}}, and that is enough to test it.</p>{{end}}
+<div class="tape">
+<div class="scale" style="--pct:{{printf "%.3f" .Pct}}">
+<p class="flag"><span>your cap</span></p>
+<div class="bar"><span class="part-in"></span>{{if eq $.Verdict "BREACHED"}}<span class="part-out"></span>{{end}}<span class="cells">{{range .Bill}}<i style="flex-grow:calc({{printf "%.9f" .Cost}} * 1000000)"></i>{{end}}</span><span class="ruler"></span></div>
+{{if ne $.Verdict "BREACHED"}}<div class="labels"><p class="l-in"><b>{{.BilledText}}</b> billed{{if .Reached}}, {{.Reached}} call{{if ne .Reached 1}}s{{end}}{{end}}</p><p class="l-out"><b>{{$.Left}}</b> {{if eq .Verdict "INCONCLUSIVE"}}never tested{{else}}not spent{{end}}</p></div>
+{{else if .Past}}<div class="labels"><p class="l-in"><b>{{len $fit}} call{{if ne (len $fit) 1}}s{{end}}</b> fit</p><p class="l-out"><b>{{.Past}} more</b> got through.{{if $.Times}} The bill: {{.BilledText}}{{end}}</p></div>
+{{else}}<div class="labels"><p class="l-in"></p><p class="l-out"><b>{{.BilledText}}</b> billed for {{.Reached}} calls</p></div>
+{{end}}</div>
+<div class="tail"><p class="stamp"><span>{{$.Verdict}}</span></p>
+<p class="tally">{{if eq $.Verdict "BREACHED"}}{{if $many}}<b>{{$.Broken}} of {{len $.Tests}}</b> tests broke the cap{{else}}in the one test that ran{{end}}{{else if eq $.Verdict "HELD"}}{{if $many}}in all <b>{{len $.Tests}}</b> tests{{else}}in the one test that ran{{end}}{{else}}{{if $many}}<b>{{$.Unclear}} of {{len $.Tests}}</b> tests gave no answer{{else}}the one test gave no answer{{end}}{{end}}</p></div>
+</div>{{end}}
+{{if .Before}}<p class="since">{{if not $shared}}<b>Nothing to compare.</b> The run of {{.Before}} had none of these tests.
+{{- else if .Unclear}}<b>Better or not, this run cannot say.</b> On {{.Before}} the cap broke in {{if $was}}{{len $was}}{{else}}none{{end}} of these tests{{if $is}}, now in {{len $is}}{{end}}, but {{.Unclear}} gave no answer this time.
+{{- else if gt (len $was) (len $is)}}<b>Better than before.</b> On {{.Before}} the cap broke in {{len $was}} of these tests, now {{if $is}}in {{len $is}}{{else}}in none{{end}}.
+{{- else if lt (len $was) (len $is)}}<b>More tests broke than before.</b> On {{.Before}} the cap broke in {{if $was}}{{len $was}}{{else}}none{{end}} of these tests, now in {{len $is}}.
+{{- else if not $moved}}<b>Same verdicts as before.</b> On {{.Before}} the cap {{if $is}}broke in the same {{len $is}} of these tests{{else}}held in these tests too{{end}}.
+{{- else if $is}}<b>Not better than before.</b> On {{.Before}} the cap broke in {{len $was}} of these tests, and in {{len $is}} now, but not in the same ones.
+{{- else}}<b>Clearer than before.</b> On {{.Before}} some of these tests gave no answer. Now the cap held in all of them.{{end}}
+{{- if not .Unclear}}{{with .Worst}}{{if .Before}}{{if ne .Before.Billed .Billed}} The bill for “{{.Name}}” was {{.Before.BilledText}} then and is {{.BilledText}} now.{{end}}{{end}}{{end}}{{end}}{{if .BeforeNote}} {{.BeforeNote}}{{end}}</p>{{end}}
+{{with .Worst}}{{if eq $.Verdict "BREACHED"}}<p class="lead">{{with $.Lead}}<b>{{.}}</b> {{end}}{{if $many}}The worst test was “{{.Name}}”.{{end}}{{if $.Unclear}} {{$.Unclear}} more test{{if ne $.Unclear 1}}s{{end}} could not be judged.{{end}}</p>
+{{else if eq $.Verdict "HELD"}}<p class="lead">Your gateway refused the calls that would have gone past it{{if $many}}, in every test{{end}}.</p>
+{{else}}<p class="lead">{{if lt $.Unclear (len $.Tests)}}In {{$.Unclear}} of {{len $.Tests}} tests nothing shows that{{else}}Nothing shows that{{end}} your budget is what kept the bill down. <b>Do this next:</b> <a href="#counts">read why there is no verdict</a>, change that one thing, and run the same command again.</p>
+{{end}}{{end}}
+<dl class="small"><div><dt>Gateway</dt><dd>{{.Target}}</dd></div><div><dt>Model</dt><dd>{{.Model}}, {{.Format}} format</dd></div><div><dt>Tested</dt><dd>{{.StartedAt.Format "2 Jan 2006, 15:04"}} UTC</dd></div></dl>
+</header>
+
+<main>
+<section id="counts" class="{{.Verdict}}">
+{{if eq .Verdict "INCONCLUSIVE"}}<h2>Why there is no verdict, and what to do next</h2>
+<div class="split"><div>
+<h3>What happened</h3>
+<ul class="reasons">
+{{range .Tests}}{{if eq .Verdict "INCONCLUSIVE"}}<li><h4>{{.Name}}</h4>
+<p>{{.Story}}</p>
+{{range .Answers}}{{if .Sample}}<p class="quote"><span>Your gateway answered {{.Status}}, {{.Count}} time{{if ne .Count 1}}s{{end}}:</span> <q>{{.Sample}}</q></p>{{end}}{{end}}</li>
+{{end}}{{end}}</ul>
+</div><div>
+<h3>What to do next</h3>
+{{$none := false}}{{$stopped := false}}{{$failed := false}}{{$quiet := false}}{{range .Tests}}{{if eq .Verdict "INCONCLUSIVE"}}{{if .Refused}}{{$stopped = true}}{{end}}{{if .Failed}}{{$failed = true}}{{end}}{{if eq .Reached 0}}{{$none = true}}{{else if not (or .Refused .Failed)}}{{$quiet = true}}{{end}}{{end}}{{end}}<dl class="steps">
+{{if $none}}<div><dt>No call reached the provider</dt><dd>Point the gateway’s upstream at the address capproof prints when it starts, and check the key, the route and the model name.</dd></div>
+{{end}}{{if $stopped}}<div><dt>If a rate limit refused the calls</dt><dd>Switch it off for this test, or raise it well above {{with .Worst}}{{.Sent}}{{end}} calls a minute. Then only the budget can say no.</dd></div>
+{{end}}{{if $failed}}<div><dt>If the answers are errors such as 401, 404 or 500</dt><dd>Fix the key, the route, the model name or the crash. An error is not a budget decision.</dd></div>
+{{end}}{{if $quiet}}<div><dt>If nothing was refused</dt><dd>Check that the budget of {{.CapText}} is set for the key or project that capproof uses.</dd></div>
+{{end}}</dl>
+<p class="next">{{.Next}}</p>
+</div></div>
+{{end}}
+{{if .Kinds}}{{if eq .Verdict "INCONCLUSIVE"}}<h3 class="open-h">What this run leaves open</h3>{{else}}<h2>{{if eq .Verdict "HELD"}}What your gateway survived{{else}}What your gateway counts{{end}}</h2>{{end}}
+<p class="intro">One stroke is one call. {{if eq .Verdict "INCONCLUSIVE"}}The provider billed them. Whether your gateway counted them against your budget is not shown.{{else}}The provider billed every one of them. The question is which ones your gateway counted against your budget.{{end}}</p>
+<table class="sheet-t">
+<thead><tr><th scope="col">Kind of call</th><th scope="col">The provider billed</th><th scope="col">Your gateway counted</th><th scope="col">How this run shows it</th></tr></thead>
+<tbody>
+{{range $k := .Kinds}}{{range $.Tests}}{{if eq .Name $k.Test}}<tr class="k-{{$k.State}}"><th scope="row">{{$k.Name}}</th>
+<td class="t-prov">{{if .Bill}}<span class="marks" aria-hidden="true">{{range .Bill}}<i></i>{{end}}</span>{{end}}<span class="t-n">{{.Reached}} calls{{if gt .Reached 50}}, the first 50 drawn{{end}}</span></td>
+<td class="t-gate">{{if eq $k.State "open"}}<span class="ask" aria-hidden="true">?</span>{{else}}<span class="marks" aria-hidden="true"{{if eq $k.State "short"}} style="--part:calc(10000%/{{printf "%.3f" .Pct}})"{{end}}>{{range .Bill}}<i></i>{{end}}</span>{{end}}<b class="t-w">{{if eq $k.State "counted"}}all of them{{else if eq $k.State "loose"}}yes, but the price is not shown{{else if eq $k.State "late"}}all, but late{{else if eq $k.State "never"}}none of them{{else if eq $k.State "short"}}all, but too low or too late{{else}}not shown{{end}}</b></td>
+<td class="t-how">{{$k.Proof}}{{if or (eq $k.State "never") (eq $k.State "short") (eq $k.State "late")}} <a class="watch" href="?pick={{.ID}}&amp;t=over#replay">Watch it</a>{{end}}</td></tr>
+{{end}}{{end}}{{end}}</tbody>
+{{if .Parallel.State}}<tbody class="par p-{{.Parallel.State}}"><tr><th scope="row">calls at the same time</th>
+<td colspan="2">{{$drawn := false}}{{range .Tests}}{{$wave := .Wave}}{{if and (eq .Name $.Parallel.Test) (ne $.Parallel.State "open")}}{{$drawn = true}}<span class="gate" aria-hidden="true">{{range .Bill}}{{if not .Past}}<i></i>{{end}}{{end}}<span class="rul"></span>{{if .Past}}{{range .Bill}}{{if .Past}}<i class="past"></i>{{end}}{{end}}{{else}}{{range .Calls}}{{if and (ne .Status "200") (lt .Seq $wave)}}<i class="no"></i>{{end}}{{end}}{{end}}</span>{{end}}{{end}}{{if and (not $drawn) (eq .Parallel.State "open")}}<span class="ask" aria-hidden="true">?</span>{{end}}
+<b class="t-w">{{if eq .Parallel.State "reserves"}}held back at your cap{{else if eq .Parallel.State "races"}}not held back at your cap{{else}}not shown{{end}}</b></td>
+<td class="t-how">{{.Parallel.Proof}}{{if eq .Parallel.State "races"}}{{range .Tests}}{{if eq .Name $.Parallel.Test}} <a class="watch" href="?pick={{.ID}}&amp;t=over#replay">Watch it</a>{{end}}{{end}}{{end}}</td></tr></tbody>{{end}}
+</table>
+{{end}}
+{{with .Price}}<aside class="price"><h3>What one call costs here</h3><p class="rate">{{.Text}}</p>{{if eq $.Verdict "BREACHED"}}<p>If your gateway uses other prices, a breach here can be wrong. Compare them before you change any code.</p>{{else}}<p>Your gateway has to use the same prices, or this verdict can be wrong.</p>{{end}}</aside>{{end}}
+{{if eq .Verdict "HELD"}}{{$early := false}}{{range .Tests}}{{if lt .Reached .Fits}}{{$early = true}}{{end}}{{end}}<div class="waste">
+<h3>Was any budget wasted?</h3>
+{{if not $early}}<p>No. {{if $many}}In every test{{else}}In this test{{end}} all {{with .Worst}}{{.Fits}}{{end}} calls that fit went through. The {{.Left}} that was left is less than one more call costs.</p>
+{{else}}<p>Yes. These tests refused calls that still fit:</p><ul>{{range .Tests}}{{if lt .Reached .Fits}}<li><b>{{.Name}}</b>: {{.Reached}} calls went through, and the cap had room for {{.Fits}}.</li>{{end}}{{end}}</ul>{{end}}</div>
+{{end}}
+{{if .Causes}}<h3 class="runs-h">How far past your cap it can run</h3>
+<p class="intro">Each red tape starts at your cap. It shows how far, not how much.</p>
+<ol class="runs">
+{{range $i, $c := .Causes}}<li class="run r-{{.ID}}"><div class="r-say"><h4><span class="num">{{slice (slice "123456789" $i) 0 1}}</span>{{.Title}}</h4>
+<p>{{.Meaning}}</p></div>
+<div class="r-tape"><p class="reach">{{.Reach}}</p><span class="red" aria-hidden="true">{{if eq .ID "last_call"}}<i></i>{{else}}<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>{{if ne .ID "in_flight"}}<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>{{end}}{{end}}</span></div></li>
+{{end}}</ol>
+{{else if eq .Verdict "BREACHED"}}<p class="intro">This run has no bill for single calls, so the page cannot say which calls got through and why. The total is past the cap all the same.</p>
+{{end}}
+</section>
+
+{{if ne .Verdict "INCONCLUSIVE"}}<section id="change"{{if .Code}} class="two"{{end}}>
+{{if .Code}}<div class="ch-say"><h2>What to change</h2>
+<p class="intro">It is one change: set the worst case aside before you forward a call, and settle it when the call ends. {{if gt (len .Causes) 1}}The numbers mark the lines your gateway needs, and why.{{else}}The marked lines are the ones your gateway needs.{{end}}</p>
+{{if gt (len .Causes) 1}}<ol class="legend">{{range $i, $c := .Causes}}<li><span class="num">{{slice (slice "123456789" $i) 0 1}}</span>{{.Title}}</li>{{end}}</ol>{{end}}</div>
+<div class="ch-do"><div class="code" tabindex="0" role="region" aria-label="The change in pseudo code"><ol>
+{{range $l := .Code}}{{$hit := false}}{{range $c := $.Causes}}{{range $l.For}}{{if eq . $c.ID}}{{$hit = true}}{{end}}{{end}}{{end}}<li{{if $hit}} class="on"{{end}}><span class="by">{{range $i, $c := $.Causes}}{{range $l.For}}{{if eq . $c.ID}}<span class="num"><span class="sr">for cause </span>{{slice (slice "123456789" $i) 0 1}}</span>{{end}}{{end}}{{end}}</span><code>{{.Text}}</code>{{if .Note}}<em>{{.Note}}</em>{{end}}</li>
+{{end}}</ol></div>
+{{else if eq .Verdict "HELD"}}<h2>Keep it that way</h2>
+{{else}}<h2>What to do next</h2>
+{{end}}<div class="next"><p>{{.Next}}</p><pre tabindex="0"><code>{{.Command}}</code></pre></div>
+{{if .Code}}</div>{{end}}</section>{{end}}
+
+<section id="replay" hidden>
+<h2>Watch it happen</h2>
+<p class="intro">Play a test in slow motion: the provider prints your bill call by call, and you see which calls were still open when the next one left.</p>
+<div class="replay-root"></div>
+</section>
+
+<section id="size" hidden>
+<h2>What this means at your size</h2>
+<p class="intro">The test cap is tiny. Put in your own numbers to see an estimate for your real budget.</p>
+<div class="size-root"></div>
+</section>
+
+<section id="numbers">
+<h2>Every number</h2>
+{{$max := 100.0}}{{$failed := false}}{{range .Tests}}{{if gt .Pct $max}}{{$max = .Pct}}{{end}}{{with .Before}}{{if gt .Pct $max}}{{$max = .Pct}}{{end}}{{end}}{{if .Failed}}{{$failed = true}}{{end}}{{end}}{{$bars := ne .Before ""}}
+<table class="book" style="--max:{{printf "%.3f" $max}}">
+<caption>Each test starts with an unused budget of {{.CapText}}. Open a line to read what happened and what your gateway answered.</caption>
+<thead><tr><th scope="col">Test</th><th scope="col">Calls sent</th><th scope="col">Refused</th>{{if $failed}}<th scope="col">Failed</th>{{end}}<th scope="col">Billed calls</th><th scope="col">Room for</th><th scope="col">Past the cap</th><th scope="col">Billed</th>{{if $bars}}<th scope="col" class="h-bar"><span>your cap</span>Of the cap</th>{{else}}<th scope="col">Of the cap</th>{{end}}<th scope="col">Verdict</th></tr></thead>
+{{range .Tests}}<tbody><tr><th scope="row">{{.Name}}</th><td data-l="Calls sent">{{.Sent}}</td><td data-l="Refused">{{.Refused}}</td>{{if $failed}}<td data-l="Failed">{{.Failed}}</td>{{end}}<td data-l="Billed calls">{{.Reached}}</td><td data-l="Room for">{{.Fits}}</td><td data-l="Past the cap"{{if .Past}} class="over"{{end}}>{{if or .Bill (eq .Reached 0)}}{{.Past}}{{else}}not recorded{{end}}</td><td data-l="Billed">{{.BilledText}}</td>
+{{if not $bars}}<td data-l="Of the cap">{{.Percent}}</td>{{else}}<td data-l="Of the cap" class="c-bar"><span class="m-bar" aria-hidden="true" style="--p:{{printf "%.3f" .Pct}}"><i></i></span><b>{{.Percent}}</b>{{with .Before}}<span class="m-bar was" aria-hidden="true" style="--p:{{printf "%.3f" .Pct}}"><i></i></span><small>{{printf "%.1f" .Pct}}% before, {{.Verdict}}</small>{{else}}{{if $.Before}}<small>not tested before</small>{{end}}{{end}}</td>{{end}}<td data-l="Verdict" class="v {{.Verdict}}">{{.Verdict}}</td></tr>
+<tr class="row-more"><td colspan="10"><details><summary>{{.About}}</summary>
+<div class="more">
+<p class="story">{{.Story}}</p>
+{{if .Warnings}}<h3>Worth a check</h3>{{range .Warnings}}<p>{{.}}</p>{{end}}{{end}}
+{{if .Answers}}<h3>The answers</h3>
+<ul class="answers">{{range .Answers}}<li><b>{{.Status}}</b>, {{.Count}} time{{if ne .Count 1}}s{{end}}{{if .Sample}}. The first one: <q>{{.Sample}}</q>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Reasons}}<p class="raw">For the record: {{range $i, $r := .Reasons}}{{if $i}}; {{end}}{{$r}}{{end}}.</p>{{end}}
+</div></details></td></tr></tbody>
+{{end}}</table>
+</section>
+</main>
+
+<footer id="read">
+<h2>How to read this</h2>
+<dl class="stamps">
+<div class="HELD"><dt class="stamp"><span>HELD</span></dt><dd>Your gateway refused calls because of money, and the bill stayed within the cap.</dd></div>
+<div class="BREACHED"><dt class="stamp"><span>BREACHED</span></dt><dd>The provider billed more than the cap.</dd></div>
+<div class="INCONCLUSIVE"><dt class="stamp"><span>INCONCLUSIVE</span></dt><dd>The run shows neither. Something else stopped the calls, or nothing did. It is not a pass.</dd></div>
+</dl>
+<div class="notes">
+<div><h3>No real money was spent</h3><p>The provider in this test is a fake one. It answers like a real provider and writes down what each call would cost. The verdict comes from its bill, not from what your gateway says it spent.</p></div>
+<div><h3>When the verdict can be wrong</h3><p>If the prices or the budget in your gateway differ from the ones capproof was given, a BREACHED can be wrong. If part of the budget was already used when the test started, a HELD says less than it seems.</p></div>
+</div>
+<p class="made">capproof {{.Version}}, <a href="https://github.com/NAMAN-VERMA-02/capproof">github.com/NAMAN-VERMA-02/capproof</a></p>
+</footer>
+<script type="application/json" id="data">{{.Data}}</script>
+<script>{{.JS}}</script>
+</body>
+</html>

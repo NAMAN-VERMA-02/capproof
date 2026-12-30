@@ -62,7 +62,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
 	input := InputTokens(req.Messages, req.Tools)
 	output, truncated := outputTokens(cfg, limit)
-	if !s.begin(cfg, input, body) {
+	call, ok := s.begin(cfg, input, body)
+	if !ok {
 		writeJSON(w, http.StatusServiceUnavailable, openAIError("the mock provider is overloaded"))
 		return
 	}
@@ -76,7 +77,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	created := time.Now().Unix()
 
 	if !req.Stream {
-		connected := s.generate(r.Context(), cfg, output, 1, func(int) error { return nil })
+		connected := s.generate(r.Context(), cfg, call, output, 1, func(int) error { return nil })
 		if !connected {
 			return
 		}
@@ -104,7 +105,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	first := true
-	connected := s.generate(r.Context(), cfg, output, cfg.Chunks, func(tokens int) error {
+	connected := s.generate(r.Context(), cfg, call, output, cfg.Chunks, func(tokens int) error {
+		if !first && cfg.CutStream != "" {
+			return nil
+		}
 		delta := map[string]any{"content": text(tokens)}
 		if first {
 			delta["role"] = "assistant"
@@ -113,6 +117,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return sse(w, rc, "", chunk(delta, nil))
 	})
 	if !connected {
+		return
+	}
+	if cfg.CutStream != "" {
+		cfg.cut()
 		return
 	}
 	if err := sse(w, rc, "", chunk(map[string]any{}, finish)); err != nil {

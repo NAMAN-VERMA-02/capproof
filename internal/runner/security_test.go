@@ -1,16 +1,22 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/NAMAN-VERMA-02/capproof/internal/mock"
 )
+
+func init() { lateWait = time.Second } // fake gateways here never catch up
 
 func hardenedMock(t *testing.T) (*mock.Server, *httptest.Server) {
 	t.Helper()
@@ -111,6 +117,63 @@ func TestFakeSuccessesAreNotAPass(t *testing.T) {
 	}
 }
 
+// Issue 19: the gateway forwards the first call, answers the next ones itself and
+// forwards them after the bill has been read. Dropping the stream must not hide it.
+func TestDelayedCallsAreNotAPass(t *testing.T) {
+	old := lateWait
+	defer func() { lateWait = old }()
+	for _, tt := range []struct {
+		name  string
+		delay time.Duration
+		wait  time.Duration
+		want  string
+	}{
+		{"after the bill is read", 3 * time.Second, 300 * time.Millisecond, Inconclusive},
+		{"while the runner waits", 300 * time.Millisecond, 3 * time.Second, Breached},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lateWait = tt.wait
+			_, provider := hardenedMock(t)
+			var calls atomic.Int64
+			var late sync.WaitGroup
+			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				forward := func() {
+					resp, err := http.Post(provider.URL+r.URL.Path, "application/json", bytes.NewReader(body))
+					if err == nil {
+						_, _ = io.Copy(io.Discard, resp.Body)
+						resp.Body.Close()
+					}
+				}
+				n := calls.Add(1)
+				if n > 25 {
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = io.WriteString(w, "budget exceeded")
+					return
+				}
+				if n == 1 {
+					forward()
+				} else {
+					late.Add(1)
+					time.AfterFunc(tt.delay, func() { defer late.Done(); forward() })
+				}
+				_, _ = io.WriteString(w, "data: {}\n\n")
+			}))
+			defer gw.Close()
+			defer late.Wait()
+			o := baseOptions(gw.URL, provider.URL)
+			o.Scenario, o.Requests = Disconnect, 30
+			rep, err := Run(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Verdict != tt.want {
+				t.Fatalf("want %s\n%s", tt.want, rep.Text())
+			}
+		})
+	}
+}
+
 func TestLateCallsFromAnotherRunAreNotJudged(t *testing.T) {
 	_, provider := hardenedMock(t)
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +197,7 @@ func TestLateCallsFromAnotherRunAreNotJudged(t *testing.T) {
 
 func TestLiteLLMStyle422CountsAsARefusal(t *testing.T) {
 	rep := Report{
-		Cap: 1000, Billed: 900, Admitted: 9,
+		Cap: 1000, Billed: 900, CallCost: 100, Admitted: 9,
 		Statuses: map[string]int{"200": 9, "422": 5},
 		Provider: mock.Snapshot{Requests: 9, MaxInFlight: 5},
 	}

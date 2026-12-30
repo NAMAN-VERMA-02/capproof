@@ -67,7 +67,7 @@ func runDemo(w io.Writer) error {
 		}
 	}
 	fmt.Fprint(w, "\nnaive adds up spend after each answer. strict holds the worst-case cost before forwarding.\n"+
-		"Test your own gateway: capproof run -h\n")
+		"Test your own gateway: capproof check -h\n")
 	return nil
 }
 

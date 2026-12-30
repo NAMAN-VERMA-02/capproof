@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -451,5 +452,47 @@ func TestConcurrentCallsBillExactly(t *testing.T) {
 	}
 	if got.MaxInFlight < 2 {
 		t.Fatalf("max in flight %d: the calls never overlapped", got.MaxInFlight)
+	}
+}
+
+// The itemised bill must add up to the total, and name the runner's calls.
+func TestItemisedBillAddsUp(t *testing.T) {
+	cfg := fastConfig()
+	cfg.RunID = "run-7"
+	s, ts := start(t, cfg)
+	for _, body := range []string{
+		`{"model":"m","messages":[{"role":"user","content":"run-7 00000003 hi"}]}`,
+		`{"model":"m","stream":true,"messages":[{"role":"user","content":"run-7 00000012 hi"}]}`,
+		`{"model":"m","messages":[{"role":"user","content":"run-7 not a number"}]}`,
+	} {
+		if status, answer := post(t, ts.URL+"/v1/chat/completions", body); status != http.StatusOK {
+			t.Fatalf("status %d: %s", status, answer)
+		}
+	}
+	resp, err := http.Get(ts.URL + "/_oracle/bill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var bill []Charge
+	if err := json.NewDecoder(resp.Body).Decode(&bill); err != nil {
+		t.Fatal(err)
+	}
+	var total money.Pico
+	var seqs, items []int
+	for _, c := range bill {
+		seqs, items = append(seqs, c.Seq), append(items, len(c.Items))
+		for i, item := range c.Items {
+			total += item.Cost
+			if i > 0 && item.AtUS < c.Items[i-1].AtUS {
+				t.Errorf("items out of order: %+v", c.Items)
+			}
+		}
+	}
+	if total != s.Snapshot().Billed {
+		t.Errorf("items add up to %s, the total is %s", total, s.Snapshot().Billed)
+	}
+	if !slices.Equal(seqs, []int{3, 12, -1}) || !slices.Equal(items, []int{2, 1 + cfg.Chunks, 2}) {
+		t.Errorf("calls %v with %v items", seqs, items)
 	}
 }

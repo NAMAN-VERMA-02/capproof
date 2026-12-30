@@ -109,6 +109,8 @@ func TestCapHoldsUnderEveryFault(t *testing.T) {
 		{"disconnect anthropic", runner.Options{Scenario: runner.Disconnect, Requests: 30, Format: "anthropic"}},
 		{"usage omitted", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"omit"}`)}},
 		{"usage malformed", runner.Options{Scenario: runner.Sequential, Requests: 20, Mock: json.RawMessage(`{"usage":"malformed"}`)}},
+		{"stream aborted", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Mock: json.RawMessage(`{"cut_stream":"abort"}`)}},
+		{"stream ends early", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Format: "anthropic", Mock: json.RawMessage(`{"cut_stream":"clean"}`)}},
 		{"stream usage omitted", runner.Options{Scenario: runner.Sequential, Requests: 20, Stream: true, Mock: json.RawMessage(`{"usage":"omit"}`)}},
 	}
 	for _, tt := range tests {

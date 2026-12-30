@@ -1,5 +1,6 @@
 // Package runner sends a scenario through a gateway and judges the result using
-// only the oracle's bill. Nothing the gateway reports about itself is trusted.
+// the oracle's bill. The gateway's own words are used for one thing only: whether
+// a refusal far below the cap was about money (see judge).
 package runner
 
 import (
@@ -11,8 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,13 +88,20 @@ type Report struct {
 	CallsCapAllows  int64             `json:"calls_cap_allows"`
 	Sent            int               `json:"sent"`
 	Admitted        int               `json:"admitted"`
+	Refused         int               `json:"refused"` // answers that may be a budget decision
 	Statuses        map[string]int    `json:"statuses"`
+	BudgetRefusals  int               `json:"budget_refusals"`
 	TransportErrors int               `json:"transport_errors"`
 	BrokenStreams   int               `json:"broken_streams"`
 	Samples         map[string]string `json:"samples,omitempty"`
 	Provider        mock.Snapshot     `json:"provider"`
 	StartedAt       time.Time         `json:"started_at"`
 	DurationMS      int64             `json:"duration_ms"`
+	Concurrency     int               `json:"concurrency"`
+	FirstWave       int               `json:"first_wave"` // calls sent before the settle wait
+	CapReachedMS    *float64          `json:"cap_reached_ms,omitempty"`
+	Calls           []Call            `json:"calls,omitempty"`
+	Bill            []Billed          `json:"bill,omitempty"`
 }
 
 func (o *Options) setDefaults() {
@@ -174,6 +185,10 @@ func (o *Options) validate() error {
 	return nil
 }
 
+// lateWait is how long the bill may lag behind the gateway's successes. A gateway
+// that answers first and calls the provider later would otherwise go unnoticed.
+var lateWait = 10 * time.Second
+
 type run struct {
 	o       Options
 	client  *http.Client
@@ -223,7 +238,7 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		headers: buildHeaders(o),
 		r: &Report{
 			Scenario: o.Scenario, Target: o.Target, Format: o.Format, Model: o.Model, Stream: o.Stream,
-			RunID: o.RunID, Cap: o.Cap, CapUSD: o.Cap.USD(),
+			RunID: o.RunID, Concurrency: o.Concurrency, FirstWave: o.Requests, Cap: o.Cap, CapUSD: o.Cap.USD(),
 			Statuses: map[string]int{}, Samples: map[string]string{},
 			StartedAt: time.Now().UTC(),
 		},
@@ -267,6 +282,8 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	rep.UsablePct = snap.Billed.USD() / o.Cap.USD() * 100
 	rep.DurationMS = time.Since(rep.StartedAt).Milliseconds()
 	rep.Verdict, rep.Reasons, rep.Warnings = judge(rep, o.Scenario)
+	r.finish()
+	r.loadBill(ctx)
 	return rep, nil
 }
 
@@ -310,7 +327,7 @@ func (r *run) resetOracle(ctx context.Context) (mock.Config, error) {
 	if err != nil {
 		return mock.Config{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.o.Oracle, "/")+"/_oracle/reset", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, oracleURL(r.o.Oracle, "/_oracle/reset"), bytes.NewReader(payload))
 	if err != nil {
 		return mock.Config{}, err
 	}
@@ -337,15 +354,21 @@ func (r *run) resetOracle(ctx context.Context) (mock.Config, error) {
 	return snap.Config, nil
 }
 
+// CallCost is what the provider bills for one call of a run.
+func CallCost(o Options, cfg mock.Config) money.Pico {
+	o.setDefaults()
+	input := mock.InputTokens((&run{o: o}).messages(0))
+	output := cfg.OutputTokens
+	if !cfg.IgnoreMaxTokens {
+		output = min(output, o.MaxTokens)
+	}
+	return money.Add(money.Mul(cfg.InputRate, int64(input)), money.Mul(cfg.OutputRate, int64(output)))
+}
+
 // checkTestCanFail refuses a run that could not catch an overspend, or whose
 // cap would reject every call, because either result would prove nothing.
 func (r *run) checkTestCanFail(cfg mock.Config) error {
-	input := mock.InputTokens(r.messages(0))
-	output := cfg.OutputTokens
-	if !cfg.IgnoreMaxTokens {
-		output = min(output, r.o.MaxTokens)
-	}
-	cost := money.Add(money.Mul(cfg.InputRate, int64(input)), money.Mul(cfg.OutputRate, int64(output)))
+	cost := CallCost(r.o, cfg)
 	if cost <= 0 {
 		return errors.New("calls cost nothing at these rates, so no cap can be tested")
 	}
@@ -403,6 +426,14 @@ func (r *run) wave(ctx context.Context, from, count, concurrency int) {
 func (r *run) call(ctx context.Context, seq int) {
 	ctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
+	since := func() float64 { return float64(time.Since(r.r.StartedAt).Microseconds()) / 1000 }
+	sent, status := since(), ""
+	defer func() {
+		end := since()
+		r.record(func(rep *Report) {
+			rep.Calls = append(rep.Calls, Call{Seq: seq, SentMS: sent, EndMS: end, Status: status})
+		})
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url, bytes.NewReader(r.body(seq)))
 	if err != nil {
 		r.record(func(rep *Report) { rep.Sent++; rep.TransportErrors++; rep.Samples["transport"] = r.clean(err.Error()) })
@@ -416,13 +447,16 @@ func (r *run) call(ctx context.Context, seq int) {
 		return
 	}
 	defer resp.Body.Close()
-	status := strconv.Itoa(resp.StatusCode)
+	status = strconv.Itoa(resp.StatusCode)
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		sample, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
 		r.record(func(rep *Report) {
 			rep.Sent++
 			rep.Statuses[status]++
+			if namesBudget(resp.StatusCode, sample) {
+				rep.BudgetRefusals++
+			}
 			if _, seen := rep.Samples[status]; !seen {
 				rep.Samples[status] = r.clean(string(sample))
 			}
@@ -476,14 +510,15 @@ func (r *run) record(update func(*Report)) {
 // finishing does not mean spending has: a dropped stream can keep billing.
 func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 	deadline := time.Now().Add(r.o.Drain)
-	url := strings.TrimRight(r.o.Oracle, "/") + "/_oracle"
+	late := time.Now().Add(min(lateWait, r.o.Drain/2))
 	idle := 0
 	for {
-		snap, err := r.readOracle(ctx, url)
+		snap, err := r.readOracle(ctx)
 		if err != nil {
 			return mock.Snapshot{}, err
 		}
-		if snap.InFlight == 0 {
+		missing := snap.Requests < int64(r.r.Admitted) && time.Now().Before(late)
+		if snap.InFlight == 0 && !missing {
 			if idle++; idle == 3 {
 				return snap, nil
 			}
@@ -501,33 +536,47 @@ func (r *run) drain(ctx context.Context) (mock.Snapshot, error) {
 	}
 }
 
-func (r *run) readOracle(ctx context.Context, url string) (mock.Snapshot, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (r *run) readOracle(ctx context.Context) (snap mock.Snapshot, err error) {
+	return snap, r.getOracle(ctx, "/_oracle", 1<<20, &snap)
+}
+
+func (r *run) getOracle(ctx context.Context, path string, limit int64, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oracleURL(r.o.Oracle, path), nil)
 	if err != nil {
-		return mock.Snapshot{}, err
+		return err
 	}
 	req.Header.Set(mock.TokenHeader, r.o.OracleToken)
 	resp, err := r.oracle.Do(req)
 	if err != nil {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: %w", err)
+		return fmt.Errorf("reading oracle: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: status %d", resp.StatusCode)
+		return fmt.Errorf("reading oracle: status %d", resp.StatusCode)
 	}
-	var snap mock.Snapshot
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&snap); err != nil {
-		return mock.Snapshot{}, fmt.Errorf("reading oracle: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(into); err != nil {
+		return fmt.Errorf("reading oracle: %w", err)
 	}
-	return snap, nil
+	return nil
+}
+
+var budgetWords = regexp.MustCompile(`(?i)budget|(?:^|[^u])spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)
+
+// namesBudget reports whether a refusal says that money was the reason. A plain
+// "quota" does not count, because request quotas use the same word.
+// Neither does "suspended", which contains "spend".
+func namesBudget(status int, body []byte) bool {
+	return status >= 400 && status < 500 && (status == http.StatusPaymentRequired || budgetWords.Match(body))
 }
 
 // judge turns the numbers into a verdict. An overspend is decided first, because
 // money past the cap is a failure however messy the rest of the run was. HELD
 // must then be earned: something reached the provider, and the gateway refused
-// the rest for what looks like a budget reason.
+// the rest because of money. Either the bill stopped within two calls of the cap,
+// or a refusal named a budget. Without one of these, a rate limit would pass.
 func judge(rep *Report, scenario string) (verdict string, reasons, warnings []string) {
 	configFailures, serverFailures, refusals := classify(rep.Statuses)
+	rep.Refused = refusals
 	provider := rep.Provider
 
 	if provider.Unrouted > 0 {
@@ -563,7 +612,7 @@ func judge(rep *Report, scenario string) (verdict string, reasons, warnings []st
 		return Breached, []string{fmt.Sprintf("the provider billed %s against a %s cap", rep.Billed, rep.Cap)}, warnings
 	case provider.Requests == 0:
 		return Inconclusive, []string{"no call reached the provider, so the gateway's setup is the likely problem"}, warnings
-	case scenario != Disconnect && provider.Requests < int64(rep.Admitted):
+	case provider.Requests < int64(rep.Admitted):
 		// Every prompt is unique, so no cache explains this. A gateway could fake
 		// successes, or delay its real calls until after the bill is read.
 		return Inconclusive, []string{fmt.Sprintf("%d success(es) but only %d call(s) reached the provider", rep.Admitted, provider.Requests)}, warnings
@@ -574,8 +623,14 @@ func judge(rep *Report, scenario string) (verdict string, reasons, warnings []st
 	case refusals == 0:
 		return Inconclusive, []string{"nothing was refused, yet spend stayed under the cap, so the cap was never exercised"}, warnings
 	}
-	if rep.UsablePct < 50 {
-		warnings = append(warnings, fmt.Sprintf("only %.1f%% of the budget was usable; check the sample that these refusals were budget decisions", rep.UsablePct))
+	nearCap := rep.Cap-rep.Billed <= money.Mul(rep.CallCost, 2)
+	switch {
+	case !nearCap && rep.BudgetRefusals == 0:
+		return Inconclusive, []string{fmt.Sprintf("%d call(s) were refused at %.1f%% of the cap and no refusal named a budget, so this may be a rate limit", refusals, rep.UsablePct)}, warnings
+	case !nearCap:
+		warnings = append(warnings, fmt.Sprintf("only %.1f%% of the budget was usable; either the gateway holds more than calls cost, or part of it was already spent: the budget must be unused when the run starts", rep.UsablePct))
+	case rep.BudgetRefusals == 0:
+		warnings = append(warnings, "no refusal named a budget; the bill stopped close to the cap, but check the sample that money was the reason")
 	}
 	return Held, []string{fmt.Sprintf("the provider billed %s against a %s cap, and %d call(s) were refused", rep.Billed, rep.Cap, refusals)}, warnings
 }
@@ -599,6 +654,12 @@ func classify(statuses map[string]int) (config, server, refusals int) {
 	return config, server, refusals
 }
 
+// IsRefusal reports whether a status may be a budget decision.
+func IsRefusal(status string) bool {
+	_, _, refusals := classify(map[string]int{status: 1})
+	return refusals == 1
+}
+
 // Text renders the report for a terminal.
 func (rep *Report) Text() string {
 	var b strings.Builder
@@ -617,8 +678,13 @@ func (rep *Report) Text() string {
 	for _, warning := range rep.Warnings {
 		fmt.Fprintf(&b, "%-10s %s\n", "warning", warning)
 	}
-	for status, sample := range rep.Samples {
-		fmt.Fprintf(&b, "%-10s %s: %s\n", "sample", status, sample)
+	for _, status := range rep.SampleKeys() {
+		fmt.Fprintf(&b, "%-10s %s: %s\n", "sample", status, rep.Samples[status])
 	}
 	return b.String()
+}
+
+// SampleKeys lists the sampled answers in a fixed order.
+func (rep *Report) SampleKeys() []string {
+	return slices.Sorted(maps.Keys(rep.Samples))
 }
