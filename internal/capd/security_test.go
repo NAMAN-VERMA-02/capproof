@@ -2,6 +2,7 @@ package capd
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -148,22 +149,89 @@ func TestSlowBodyCannotHoldAConnection(t *testing.T) {
 	bodyTimeout = 300 * time.Millisecond
 	defer func() { bodyTimeout = old }()
 	r := newRig(t, KeyConfig{})
-	for name, request := range map[string]string{
-		"no key":     "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{",
-		"free route": "POST /v1/messages/count_tokens HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + testKey + "\r\nContent-Length: 1000\r\n\r\n{",
+	for _, tt := range []struct {
+		name, path, auth string
+		status           int
+	}{
+		{"no key", "/v1/chat/completions", "", http.StatusUnauthorized},
+		{"metered route", "/v1/chat/completions", "Authorization: Bearer " + testKey + "\r\n", http.StatusRequestTimeout},
+		{"free route", "/v1/messages/count_tokens", "Authorization: Bearer " + testKey + "\r\n", http.StatusRequestTimeout},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			conn, err := net.Dial("tcp", strings.TrimPrefix(r.target, "http://"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			fmt.Fprint(conn, request)
-			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-			if _, err := io.Copy(io.Discard, bufio.NewReader(conn)); err != nil {
-				t.Fatalf("the server kept the connection open: %v", err)
+			if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 1000\r\n\r\n{", tt.path, tt.auth); err != nil {
+				t.Fatal(err)
 			}
+			checkBodyErrorResponse(t, conn, tt.status)
 		})
+	}
+	checkNoAdmission(t, r)
+}
+
+func TestBodyReadErrors(t *testing.T) {
+	r := newRig(t, KeyConfig{})
+	t.Run("too large", func(t *testing.T) {
+		status, body := do(t, chatRequest(r.target+"/v1/chat/completions", strings.Repeat("x", maxBody+1)))
+		if status != http.StatusRequestEntityTooLarge {
+			t.Errorf("status %d, want 413: %s", status, body)
+		}
+	})
+	t.Run("truncated", func(t *testing.T) {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(r.target, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nContent-Length: 1000\r\n\r\n{", testKey); err != nil {
+			t.Fatal(err)
+		}
+		// Send EOF before the advertised body length, but keep reading the response.
+		if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		checkBodyErrorResponse(t, conn, http.StatusBadRequest)
+	})
+	checkNoAdmission(t, r)
+}
+
+func checkBodyErrorResponse(t *testing.T, conn net.Conn, want int) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != want {
+		t.Errorf("status %d, want %d: %s", resp.StatusCode, want, body)
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatalf("the server kept the connection open: %v", err)
+	}
+}
+
+func checkNoAdmission(t *testing.T, r rig) {
+	t.Helper()
+	if got := r.provider.Snapshot(); got.Requests != 0 || got.Rejected != 0 {
+		t.Errorf("the call reached the provider: %+v", got)
+	}
+	balance, err := r.ledger.Balance(context.Background(), "key:ci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance != (Balance{}) {
+		t.Errorf("a body read failure changed the budget: %+v", balance)
 	}
 }
 
