@@ -197,20 +197,31 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, body []byte) (
 		return 0, false, resp.StatusCode >= 500
 	}
 
-	rc := http.NewResponseController(w)
 	tracker := meter.Tracker{Rates: meter.Rates{Input: g.inputRate, Output: g.outputRate}}
 	isStream := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	if !isStream {
+		// Usage belongs to one complete JSON document, not to individual
+		// lines. As with streams, an incomplete response leaves cost unknown.
+		raw, err := io.ReadAll(limited)
+		if err != nil || limited.N <= 0 {
+			return 0, false, true
+		}
+		if _, err := w.Write(raw); err != nil || r.Context().Err() != nil {
+			return 0, false, true
+		}
+		tracker.Feed(raw)
+		cost, known = tracker.Cost()
+		return cost, known, true
+	}
+
+	rc := http.NewResponseController(w)
 	reader := bufio.NewReader(limited)
 	complete := false
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			if isStream {
-				if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-					tracker.Feed(data)
-				}
-			} else {
-				tracker.Feed(line)
+			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+				tracker.Feed(data)
 			}
 			if _, err := w.Write(line); err != nil {
 				return 0, false, true
@@ -228,7 +239,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, body []byte) (
 		return 0, false, true
 	}
 	// A stream cut off cleanly still reads as EOF, with usage that stops early.
-	if isStream && !tracker.Finished() {
+	if !tracker.Finished() {
 		return 0, false, true
 	}
 	cost, known = tracker.Cost()
