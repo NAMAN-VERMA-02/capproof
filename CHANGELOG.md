@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.1
 
 - A key passed with `-H` is now redacted when the gateway repeats it. Before, it could end up in the report, so check
   reports that you have shared if you pass keys this way.
