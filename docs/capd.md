@@ -39,6 +39,54 @@ Prices are in dollars per million tokens, and you must copy them from the provid
 price list. A model with no price is refused. A wrong price makes the budget wrong. If a model costs more for long
 prompts, use the higher price.
 
+## Every `capd.json` setting
+
+Unknown fields are rejected, so a misspelt field stops capd instead of
+silently meaning no budget.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `listen` | `127.0.0.1:8787` | Address capd serves on. Loopback unless you deliberately expose it. |
+| `db` | `capd.db` | Path of the SQLite budget ledger. |
+| `synchronous` | `FULL` | Ledger durability: `FULL` or `NORMAL`. See the warning below. |
+| `openai_url` | — | Upstream for `/v1/chat/completions`. At least one of this and `anthropic_url` must be set. |
+| `anthropic_url` | — | Upstream for `/v1/messages`. |
+| `keys` | required | The virtual keys (below). At least one. |
+| `prices` | required | Per-model prices (below). At least one model; an unpriced model is refused. |
+| `bytes_per_token` | `1` | Input tokens are bounded by request bytes divided by this. See the warning below. |
+
+Per key, in `keys`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `name` | required | Unique key name; budgets are stored by name. No colon. |
+| `sha256` | required | SHA-256 of the virtual key, from `capd hash-key`. The key itself is never stored. |
+| `budget_usd` | required | Total budget for this key, in dollars; must be above zero. |
+| `run_budget_usd` | — (key budget) | Budget per run ID, for requests that carry one. |
+| `max_run_steps` | — (no limit) | Maximum calls per run ID. |
+| `usd_per_minute` | — (no limit) | Spend rate limit for this key. |
+
+Per model, in `prices` (dollars per million tokens, copied from the
+provider's price list):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `input` | required | Input token price; must be above zero. |
+| `output` | required | Output token price; must be above zero. |
+| `cache_write` | 2× `input` | Cache-write token price. |
+| `cache_read` | `input` | Cache-read token price. |
+
+Two warnings:
+
+- **`bytes_per_token` above 1** makes more calls fit under the cap, and
+  the cap is then only as good as that guess: 1 is provable (tokens
+  cannot exceed bytes), anything higher assumes the provider tokenizes
+  no denser than that. Raise it only with evidence.
+- **`synchronous: NORMAL`** is faster, but a power failure can lose the
+  latest ledger entries, so a hold written just before the crash may
+  not be there on restart. `FULL` fsyncs every reservation before the
+  call is sent.
+
 **capd refuses what it cannot bound.** The hold is worked out from the size of the request, so only text passes. Refused with
 a 400: images, audio, documents, tools that run at the provider (such as web search), and any request field that capd does not
 know. Only five client headers reach the provider, so a caller cannot pick another project or account to bill.
