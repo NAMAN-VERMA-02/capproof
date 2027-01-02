@@ -127,7 +127,8 @@ Tried like this on LiteLLM 1.108.0 in Docker, on 30 December 2026.
 ```
 
 Use a release tag or commit that contains the action. It builds capproof from that exact
-version. Point the gateway at the fake upstream `http://127.0.0.1:9400` and set its
+version. The action sets up the latest stable Go for the job.
+Point the gateway at the fake upstream `http://127.0.0.1:9400` and set its
 budget and model prices to match: $0.15 input and $0.60 output per million tokens.
 For other prices, a different provider bind address, or `-key-cmd`, use the CLI directly.
 Optional inputs: `cap` (default `0.0045` dollars), `format` (`openai` by default),
