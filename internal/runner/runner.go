@@ -486,7 +486,7 @@ func (r *run) call(ctx context.Context, seq int) {
 // control characters could rewrite the terminal or forge a verdict line, bidi
 // marks could disguise it, and a careless gateway could echo the API key.
 func (r *run) clean(text string) string {
-	for _, secret := range []string{r.o.APIKey, r.o.OracleToken} {
+	for _, secret := range append([]string{r.o.APIKey, r.o.OracleToken}, headerSecrets(r.o)...) {
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "[redacted]")
 		}
@@ -498,6 +498,27 @@ func (r *run) clean(text string) string {
 		}
 		return c
 	}, text))
+}
+
+// headerSecrets lists what must not be repeated from the -H headers, the longest first:
+// each value, and its parts, because a gateway may leave out "Bearer" or a cookie's name.
+// shortcut: values under 8 characters stay, or a header like "X-Team: a" would blank
+// every "a"; mark headers as secret if someone needs a shorter key.
+func headerSecrets(o Options) []string {
+	var secrets []string
+	for _, raw := range o.Headers {
+		_, value, _ := strings.Cut(raw, ":")
+		value = strings.ReplaceAll(strings.TrimSpace(value), "{run}", o.RunID)
+		parts := append([]string{value}, strings.FieldsFunc(value, func(c rune) bool { return strings.ContainsRune(" ;,", c) })...)
+		parts = append(parts, strings.FieldsFunc(value, func(c rune) bool { return strings.ContainsRune(" ;,=", c) })...)
+		for _, part := range parts {
+			if len(part) >= 8 && part != o.RunID {
+				secrets = append(secrets, part)
+			}
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	return secrets
 }
 
 func (r *run) record(update func(*Report)) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -274,5 +275,45 @@ func TestHostileResponsesAreBounded(t *testing.T) {
 	}
 	if time.Since(start) > 15*time.Second || rep.Verdict != Inconclusive {
 		t.Fatalf("took %s\n%s", time.Since(start), rep.Text())
+	}
+}
+
+// A key can also be passed with -H, and a gateway may repeat all of it or only the part
+// behind the scheme.
+func TestHeaderSecretsAreRedacted(t *testing.T) {
+	_, provider := hardenedMock(t)
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, bare, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		_, cookie, _ := strings.Cut(r.Header.Get("Cookie"), "session=")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprintf(w, "no such key %s, %s or %s for team %s, run %s",
+			r.Header.Get("X-Litellm-Key"), bare, cookie, r.Header.Get("X-Team"), r.Header.Get("X-Run-Id"))
+	}))
+	defer gw.Close()
+	o := baseOptions(gw.URL, provider.URL)
+	o.RunID = "capproof-visible-run"
+	o.Headers = []string{
+		"X-Litellm-Key: sk-header-secret", "Authorization: Bearer bearer-secret==", "Cookie: theme=dark; session=cookie-secret",
+		"X-Team: a", "X-Run-Id: {run}",
+	}
+	rep, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []string{rep.Text(), string(raw)} {
+		for _, secret := range []string{"sk-header-secret", "bearer-secret", "cookie-secret"} {
+			if strings.Contains(output, secret) {
+				t.Errorf("%q leaked into:\n%s", secret, output)
+			}
+		}
+	}
+	// Short values and the run ID are no secrets, and the sample must stay readable.
+	want := "no such key [redacted], [redacted] or [redacted] for team a, run capproof-visible-run"
+	if got := rep.Samples["401"]; got != want {
+		t.Errorf("sample is %q, want %q", got, want)
 	}
 }
