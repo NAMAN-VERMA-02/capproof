@@ -38,7 +38,7 @@ The moment of sending decides, and not the arrival at the provider. A gateway ca
 ```
 client ─▶ authenticate virtual key ─▶ price the worst case ─▶ Reserve (durable) ─▶ forward ─▶ settle
                                                                   │                              │
-                                                       refused: 429 / ledger down: 503   Capture true cost,
+                                                       refused: 402 budget spent, 429 rate limit / ledger down: 503   Capture true cost,
                                                                                          or full hold if unknown
 ```
 - **Reserve before forwarding.** The worst-case cost of a call (bounded input plus `max_tokens` output) is written to a SQLite ledger and fsynced (`synchronous=FULL` by default) before anything is sent upstream.
