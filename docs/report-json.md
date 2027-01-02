@@ -73,7 +73,7 @@ number, and `cap_pico` is the exact value.
 |---|---|
 | `sent` | Calls capproof sent to the gateway. |
 | `admitted` | Calls the gateway answered with a 2xx status. |
-| `refused` | Answers that may be a budget decision: 4xx statuses other than auth, routing, validation and timeout errors. |
+| `refused` | Answers that may be a budget decision: 4xx statuses other than 401, 404, 405, 408, 413 and 415. |
 | `statuses` | Count of answers by HTTP status code, keyed by the code as a string, such as `"200"` or `"429"`. Calls that never got an answer are not here. |
 | `budget_refusals` | Refusals that named money: a 402, or a body mentioning budget, spend, credit or a cost limit. |
 | `transport_errors` | Calls that failed before any answer, such as a refused connection or a timeout. |
