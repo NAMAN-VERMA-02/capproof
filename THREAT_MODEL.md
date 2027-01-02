@@ -10,7 +10,7 @@ the attacker. A gateway must not be able to:
 | Bill calls from another run into this one | Every prompt carries the run ID; billed calls without it are INCONCLUSIVE |
 | Pass by failing: auth errors, crashes, dead ports | HELD requires calls reaching the provider, and either a bill within two calls of the cap or a refusal that names a budget |
 | Forge output or plant escape codes in a terminal | Gateway text is stripped of control and bidi characters, and escaped in the report page |
-| Get a secret published in a report | The API key and oracle token are redacted; URLs with credentials are refused |
+| Get a secret published in a report | The API key, the oracle token and `-H` values of 8 characters or more are redacted; URLs with credentials are refused |
 | Exhaust the runner | Per-call timeouts, bounded samples and headers |
 | Reach the internet or the host | Containers run on an internal network with no real keys and privileges dropped |
 | Spend real money when `check` starts it | It gets fake provider keys in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Keys under other names are not replaced |
