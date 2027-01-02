@@ -206,6 +206,7 @@ gateway are published only after its maintainers have had a chance to respond.
 | | |
 |---|---|
 | [`capd`](docs/capd.md) | a small gateway that passes this suite: it reserves the worst case of a call before forwarding it |
+| [`docs/report-json.md`](docs/report-json.md) | every field in the `-json` report, for scripts and CI 
 | [`adapters/`](adapters/README.md) | ready-made Docker setups for LiteLLM, Bifrost and capd |
 | [`capproof lab`](docs/provider-lab.md) | measures what a real provider bills after a dropped stream, with your own key and a little of your own money |
 | `capproof run` and `mock` | one scenario with every setting in your hands: `capproof run -h` |
