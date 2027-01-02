@@ -38,8 +38,9 @@ The moment of sending decides, and not the arrival at the provider. A gateway ca
 ```
 client ─▶ authenticate virtual key ─▶ price the worst case ─▶ Reserve (durable) ─▶ forward ─▶ settle
                                                                   │                              │
-                                                       refused: 429 / ledger down: 503   Capture true cost,
-                                                                                         or full hold if unknown
+                                                  refused: 402 budget spent,             Capture true cost,
+                                                  429 held or over a limit,              or full hold if unknown
+                                                  503 ledger down
 ```
 - **Reserve before forwarding.** The worst-case cost of a call (bounded input plus `max_tokens` output) is written to a SQLite ledger and fsynced (`synchronous=FULL` by default) before anything is sent upstream.
 - **Refuse what has no bound.** The hold comes from the size of the body, so only text, client-side tools and known fields are accepted. An allowlist, because new API features keep arriving that bill for things the body does not show.
