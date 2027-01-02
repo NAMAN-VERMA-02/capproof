@@ -113,13 +113,12 @@ These are the statuses capd itself returns. The code is in `error.type`, and als
 | 400 | `invalid_request_error` | The body is unreadable, or the request cannot be bounded or read. |
 | 400 | `unknown_model` | The model has no configured price, so capd cannot bound its cost. |
 | 401 | `authentication_error` | The virtual key is missing or unknown. |
-| 402 | `budget_exceeded` | The key or run budget is spent. |
+| 402 | `budget_exceeded` | What is left of the key or run budget is less than this call could cost. A retry does not help, but a call with a smaller `max_tokens` may still fit. |
 | 404 | `not_found` | The route is unknown, or no upstream is configured for that API. |
 | 408 | `invalid_request_error` | The request body arrived too slowly. |
 | 413 | `invalid_request_error` | The request body is too large. |
 | 429 | `velocity_limit` | Spend per minute is over this key's limit. `Retry-After` is sent when waiting can help. |
 | 429 | `budget_held` | In-flight calls hold the rest of this budget. Retry shortly; `Retry-After: 5` is sent. |
-| 429 | `step_limit` | This run has made too many calls. |
+| 429 | `step_limit` | This run has made too many calls. A retry does not help. |
 | 502 | `upstream_error` | The provider could not be reached, or the upstream request could not be built. |
 | 503 | `ledger_unavailable` | The budget ledger is unavailable, so the call was not sent. |
-
