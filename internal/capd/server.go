@@ -370,8 +370,11 @@ func (s *Server) meteredCall(w http.ResponseWriter, r *http.Request, path, runID
 
 	inputBound := (int64(len(body))+s.bytesPerToken-1)/s.bytesPerToken + call.ExtraInput
 	hold := money.Add(money.Mul(max(rates.Input, rates.CacheWrite), inputBound), money.Mul(rates.Output, call.MaxOutput))
-	minute, ok := s.withinVelocity(k, hold)
+	minute, retryAfter, ok := s.withinVelocity(k, hold)
 	if !ok {
+		if retryAfter > 0 {
+			w.Header().Set("Retry-After", fmt.Sprint(retryAfter))
+		}
 		s.fail(w, path, http.StatusTooManyRequests, "velocity_limit", "spend per minute is over this key's limit")
 		return
 	}
@@ -597,24 +600,28 @@ func (s *Server) forwardFree(w http.ResponseWriter, r *http.Request, path string
 
 // withinVelocity is the fast brake on a runaway. It is counted in memory, since the
 // durable budget is the real limit and this only needs to act within the minute.
-// It also returns the minute the hold was counted in, for refundVelocity.
-func (s *Server) withinVelocity(k key, hold money.Pico) (int64, bool) {
+// It returns the minute for refundVelocity and the seconds to wait for a retryable refusal.
+func (s *Server) withinVelocity(k key, hold money.Pico) (minute, retryAfter int64, ok bool) {
 	if k.perMinute <= 0 {
-		return 0, true
+		return 0, 0, true
 	}
-	minute := time.Now().Unix() / 60
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now().Unix()
+	minute = now / 60
 	window := s.windows[k.name]
 	if window == nil || window.minute != minute {
 		window = &spendWindow{minute: minute}
 		s.windows[k.name] = window
 	}
 	if money.Add(window.spent, hold) > k.perMinute {
-		return minute, false
+		if hold <= k.perMinute {
+			return minute, 60 - now%60, false
+		}
+		return minute, 0, false
 	}
 	window.spent = money.Add(window.spent, hold)
-	return minute, true
+	return minute, 0, true
 }
 
 // refundVelocity takes back a hold that reserved nothing, unless its minute is over.

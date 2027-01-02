@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -193,20 +194,45 @@ func TestStepLimit(t *testing.T) {
 func TestVelocityLimit(t *testing.T) {
 	r := newRig(t, KeyConfig{BudgetUSD: "1", USDPerMinute: "0.0001"})
 	url := r.target + "/v1/chat/completions"
-	if status, body := do(t, chatRequest(url, goodCall)); status != 200 {
-		t.Fatalf("status %d: %s", status, body)
+	call := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.server.ServeHTTP(w, chatRequest(url, body))
+		return w
 	}
-	saw429 := false
-	for range 50 {
-		status, body := do(t, chatRequest(url, goodCall))
-		if status == 429 && strings.Contains(body, "velocity_limit") {
-			saw429 = true
-			break
+	t.Run("single call exceeds minute limit", func(t *testing.T) {
+		w := call(largeCall)
+		if w.Code != 429 || !strings.Contains(w.Body.String(), "velocity_limit") {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
 		}
-	}
-	if !saw429 {
+		if values := w.Header().Values("Retry-After"); len(values) != 0 {
+			t.Errorf("oversized call got Retry-After %q", values)
+		}
+	})
+	t.Run("call fits in a fresh minute", func(t *testing.T) {
+		if status, body := do(t, chatRequest(url, goodCall)); status != 200 {
+			t.Fatalf("status %d: %s", status, body)
+		}
+		for range 50 {
+			start := time.Now().Unix()
+			w := call(goodCall)
+			end := time.Now().Unix()
+			if w.Code == 200 {
+				continue
+			}
+			if w.Code != 429 || !strings.Contains(w.Body.String(), "velocity_limit") {
+				t.Fatalf("status %d: %s", w.Code, w.Body.String())
+			}
+			got := w.Header().Get("Retry-After")
+			// The handler can cross a second or minute boundary during the call.
+			for second := start; second <= end; second++ {
+				if got == strconv.FormatInt(60-second%60, 10) {
+					return
+				}
+			}
+			t.Fatalf("Retry-After = %q, want seconds until the next minute for request at %d..%d", got, start, end)
+		}
 		t.Fatal("the velocity limit never fired")
-	}
+	})
 }
 
 // The limit fits one max_tokens 1000 call, but not that and a small call.
