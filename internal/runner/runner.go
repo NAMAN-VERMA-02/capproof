@@ -581,7 +581,7 @@ func (r *run) getOracle(ctx context.Context, path string, limit int64, into any)
 	return nil
 }
 
-var budgetWords = regexp.MustCompile(`(?i)budget|(?:^|[^u])spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost`)
+var budgetWords = regexp.MustCompile(`(?i)budget|(?:^|[^u])spend|credit|insufficient[_ ]quota|cost[_ ]limit|max[_ ]cost|\b(?:insufficient balance|you have spent your limit|billing hard limit reached)\b`)
 
 // namesBudget reports whether a refusal says that money was the reason. A plain
 // "quota" does not count, because request quotas use the same word.
