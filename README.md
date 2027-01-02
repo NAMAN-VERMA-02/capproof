@@ -117,13 +117,30 @@ Tried like this on LiteLLM 1.108.0 in Docker, on 30 December 2026.
 - **Anthropic format, another model or price:** `-format`, `-model`, `-input-usd-per-mtok`, `-output-usd-per-mtok`.
 - **Your own key for the gateway** goes in `CAPPROOF_API_KEY`, never on the command line.
 - **Real provider keys are safe:** a gateway that capproof starts gets fake ones in place of `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
-- **In CI** the exit code fails the build when the cap breaks:
+- **In CI** use the composite action on an Ubuntu runner, after checking out and preparing your gateway:
 
 ```yaml
-- uses: actions/setup-go@v7
-- run: go install github.com/NAMAN-VERMA-02/capproof/cmd/capproof@latest
-- run: capproof check -target http://127.0.0.1:8080 -- ./my-gateway -port 8080
+- uses: NAMAN-VERMA-02/capproof@<release-tag-or-commit>
+  with:
+    target: http://127.0.0.1:8080
+    gateway: ./my-gateway -port 8080
 ```
+
+Use a release tag or commit that contains the action. It builds capproof from that exact
+version. The action sets up the latest stable Go for the job.
+Point the gateway at the fake upstream `http://127.0.0.1:9400` and set its
+budget and model prices to match: $0.15 input and $0.60 output per million tokens.
+For other prices, a different provider bind address, or `-key-cmd`, use the CLI directly.
+Optional inputs: `cap` (default `0.0045` dollars), `format` (`openai` by default),
+`model` (`gpt-4o-mini`), and `scenarios` (a comma-separated list; empty runs all).
+For an already-running gateway with an unused budget, omit `gateway` and select one scenario.
+
+The gateway input is a trusted Bash startup command, run from the caller's workspace and
+restarted for each scenario. Do not pass untrusted event data into this command.
+The action fails on any nonzero check exit code and uploads the HTML report when one
+is generated, even if the cap breaks. Its `exit-code`, `report-path`, and `artifact-id`
+outputs expose the check result, intended local report path, and uploaded artifact ID
+(if generated and uploaded).
 
 </details>
 

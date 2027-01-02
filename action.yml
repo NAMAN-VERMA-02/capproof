@@ -1,0 +1,74 @@
+name: capproof check
+description: Check an LLM gateway's budget against a fake provider
+inputs:
+  target:
+    description: Base URL of the gateway under test
+    required: true
+  gateway:
+    description: Trusted Bash command to start the gateway (restarted for each scenario)
+    required: false
+    default: ''
+  cap:
+    description: Budget configured on the gateway, in dollars
+    default: '0.0045'
+  format:
+    description: API format (openai or anthropic)
+    default: openai
+  model:
+    description: Model name expected by the gateway
+    default: gpt-4o-mini
+  scenarios:
+    description: Comma-separated scenarios; empty runs all
+    default: ''
+outputs:
+  exit-code:
+    description: Check exit code (0 held, 1 breached, 2 inconclusive, 3 could not run)
+    value: ${{ steps.check.outputs.exit-code }}
+  report-path:
+    description: Intended path of the HTML report (may not exist on a setup failure)
+    value: ${{ steps.build.outputs.report-path }}
+  artifact-id:
+    description: ID of the uploaded report artifact, if uploaded
+    value: ${{ steps.upload.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: stable
+        cache: false
+    - name: Build capproof from action source
+      id: build
+      shell: bash
+      run: |
+        directory=$(mktemp -d "$RUNNER_TEMP/capproof.XXXXXXXX")
+        cd "$GITHUB_ACTION_PATH"
+        go build -o "$directory/capproof" ./cmd/capproof
+        printf '%s\n' "$directory" >> "$GITHUB_PATH"
+        {
+          printf 'binary=%s/capproof\n' "$directory"
+          printf 'report-path=%s/capproof-report.html\n' "$directory"
+          printf 'artifact=%s-report\n' "${directory##*/}"
+        } >> "$GITHUB_OUTPUT"
+    - name: Check the gateway
+      id: check
+      shell: bash
+      env:
+        CAPPROOF_BIN: ${{ steps.build.outputs.binary }}
+        CAPPROOF_REPORT: ${{ steps.build.outputs.report-path }}
+        CAPPROOF_TARGET: ${{ inputs.target }}
+        CAPPROOF_GATEWAY: ${{ inputs.gateway }}
+        CAPPROOF_CAP: ${{ inputs.cap }}
+        CAPPROOF_FORMAT: ${{ inputs.format }}
+        CAPPROOF_MODEL: ${{ inputs.model }}
+        CAPPROOF_SCENARIOS: ${{ inputs.scenarios }}
+      run: bash "$GITHUB_ACTION_PATH/.github/scripts/check-action.sh"
+    - name: Upload report
+      id: upload
+      if: always() && steps.build.outputs.report-path != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.build.outputs.artifact }}
+        path: ${{ steps.build.outputs.report-path }}
+        # A setup failure may not have reached the point of generating a report.
+        if-no-files-found: ignore
