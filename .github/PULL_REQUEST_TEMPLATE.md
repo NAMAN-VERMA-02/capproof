@@ -1,6 +1,6 @@
 ## What changed
 
-<!-- Describe the change and link the related issue, if there is one. -->
+<!-- Describe the change and name the issue it closes, for example: Closes #12. -->
 
 ## Reproduction
 
@@ -14,6 +14,8 @@
 
 ## Notes
 
+- [ ] This pull request is about one topic
+- [ ] It does not publish results about someone else's gateway (see CONTRIBUTING.md)
 - [ ] I noted below if AI tools helped write this change
 
 <!-- AI tools used, if any: -->
