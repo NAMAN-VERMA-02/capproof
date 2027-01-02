@@ -333,7 +333,15 @@ func (s *Server) upstream(path string) (base, apiKey string) {
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request, path string) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
-		s.fail(w, path, http.StatusRequestEntityTooLarge, "invalid_request_error", "the body is too large or unreadable")
+		status, message := http.StatusBadRequest, "the body is unreadable"
+		var tooLarge *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooLarge):
+			status, message = http.StatusRequestEntityTooLarge, "the body is too large"
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			status, message = http.StatusRequestTimeout, "the body arrived too slowly"
+		}
+		s.fail(w, path, status, "invalid_request_error", message)
 		return nil, false
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
