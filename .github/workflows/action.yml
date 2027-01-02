@@ -1,0 +1,55 @@
+name: capproof action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: strict
+            exit-code: '0'
+          - mode: naive
+            exit-code: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test action argument forwarding and exit codes
+        run: bash .github/scripts/test-check-action.sh
+      - name: Run the action against the control
+        id: check
+        uses: ./
+        continue-on-error: ${{ matrix.mode == 'naive' }}
+        with:
+          target: http://127.0.0.1:9401
+          gateway: capproof control -mode ${{ matrix.mode }} -cap-usd 0.0045
+          cap: '0.0045'
+          format: openai
+          model: gpt-4o-mini
+          scenarios: burst
+      - name: Check verdict and report
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+          OUTCOME: ${{ steps.check.outcome }}
+          EXPECTED_EXIT: ${{ matrix.exit-code }}
+          ACTUAL_EXIT: ${{ steps.check.outputs.exit-code }}
+          REPORT: ${{ steps.check.outputs.report-path }}
+          ARTIFACT_ID: ${{ steps.check.outputs.artifact-id }}
+        run: |
+          if [[ "$MODE" == strict ]]; then
+            test "$OUTCOME" = success
+          else
+            test "$OUTCOME" = failure
+          fi
+          test "$ACTUAL_EXIT" = "$EXPECTED_EXIT"
+          test -s "$REPORT"
+          test -n "$ARTIFACT_ID"
