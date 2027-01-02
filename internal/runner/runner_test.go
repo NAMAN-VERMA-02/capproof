@@ -111,6 +111,14 @@ func TestNamesBudget(t *testing.T) {
 		{429, "request quota exceeded", false},
 		{429, "Too many requests: this key is suspended for 60 seconds", false},
 		{429, "max_spend reached", true},
+		{429, "Insufficient balance", true},
+		{429, "You have spent your limit", true},
+		{429, "billing hard limit reached", true},
+		{429, "load balancer", false},
+		{429, "suspended", false},
+		{429, "requests quota exceeded", false},
+		{429, "rate limit reached", false},
+		{500, "billing hard limit reached", false},
 		{500, "budget service crashed", false},
 	} {
 		if got := namesBudget(tt.status, []byte(tt.body)); got != tt.want {
